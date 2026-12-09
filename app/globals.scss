@@ -555,8 +555,12 @@
 
   // Two digits, not the list view's three: a section holds at most 14 questions (`SECTION_CAP` 10, plus
   // a folded-in tail of up to 4), so no count here can reach a third digit. Raise this if the cap does.
+  //
+  // The margin is the gap to the label. The shared rule below carries none, because the list view's
+  // badge is a number with no label after it; here, without it, "10" ran straight into "Questions".
   .section-header__count {
     min-width: 2ch;
+    margin-right: 0.25rem;
   }
 
   // Every box fills its slot, so the slot — not the box's content — sets where the next one starts.
