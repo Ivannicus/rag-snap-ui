@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { removeSavedFile } from "@/lib/savedFiles";
-import { csvFilenameFor } from "@/lib/csv";
-import { exportProject } from "@/lib/export";
+import { exportFilenameFor, exportProject, type ExportFormat } from "@/lib/export";
+import ModeToggle from "./ModeToggle";
 import { ADMIN_ONLY_HINT } from "@/lib/admins";
 import type { ParsedQAFile } from "@/lib/types";
 
@@ -35,7 +35,7 @@ interface Props {
  * "closed" is the resting state; the rest are the steps of the export flow.
  *
  * "warn-unapproved" sits in front of "choose" and only appears when something is still unapproved.
- * The CSV carries no approval column — it is written on the assumption that what it contains has
+ * The export carries no approval column — it is written on the assumption that what it contains has
  * been signed off — so exporting early is the one mistake the format itself cannot record.
  */
 type Stage = "closed" | "warn-unapproved" | "choose" | "confirm-remove";
@@ -57,15 +57,19 @@ export default function ExportButton({
   const [exported, setExported] = useState(false);
   const [stage, setStage] = useState<Stage>("closed");
   const [removing, setRemoving] = useState(false);
+  /** Excel by default: it is the formatted, client-ready file. CSV stays for feeding other tools. */
+  const [format, setFormat] = useState<ExportFormat>("xlsx");
+  /** True while the file is being built — the workbook takes a moment, and a second click must not race it. */
+  const [preparing, setPreparing] = useState(false);
 
   const editCount = Object.keys(editedAnswers).length;
   const ratingCount = Object.keys(ratings).length;
   const unapprovedCount = readyCount + unansweredCount;
 
-  const downloadName = csvFilenameFor(sourceFilename);
+  const downloadName = exportFilenameFor(format, sourceFilename);
 
   /**
-   * Download the CSV and record the export, through the shared `exportProject`.
+   * Download the export and record it, through the shared `exportProject`.
    *
    * Returns whether the download was *initiated* — see `downloadCsv` for why that is the strongest
    * available signal. It is what gates the removal step, so nothing is removed until the file is on
@@ -74,15 +78,17 @@ export default function ExportButton({
    * The archive write is the one piece of the bookkeeping worth surfacing: it is the difference
    * between being able to re-download this project from the completed list later and not.
    */
-  function runExport(): boolean {
-    const { downloaded, archived } = exportProject({
+  async function runExport(): Promise<boolean> {
+    setPreparing(true);
+    const { downloaded, archived } = await exportProject({
+      format,
       data,
       editedAnswers,
       ratings,
       contextUrls,
       sourceFilename,
       docId,
-    });
+    }).finally(() => setPreparing(false));
     if (!downloaded) return false;
 
     archived
@@ -90,7 +96,7 @@ export default function ExportButton({
       .catch(() =>
         onError(
           "Export archived incompletely",
-          "The CSV downloaded, but this project could not be added to the completed list. It will not be possible to re-download the results from here later, so keep the file you just saved."
+          "The export downloaded, but this project could not be added to the completed list. It will not be possible to re-download the results from here later, so keep the file you just saved."
         )
       );
 
@@ -105,12 +111,12 @@ export default function ExportButton({
   function reportExportFailure() {
     onError(
       "Export failed",
-      "The CSV could not be created, so nothing was downloaded. Nothing has been removed, your results are untouched."
+      "The export file could not be created, so nothing was downloaded. Nothing has been removed, your results are untouched."
     );
   }
 
-  function handleExportOnly() {
-    if (!runExport()) {
+  async function handleExportOnly() {
+    if (!(await runExport())) {
       setStage("closed");
       reportExportFailure();
       return;
@@ -119,9 +125,9 @@ export default function ExportButton({
     setStage("closed");
   }
 
-  function handleExportAndRemove() {
+  async function handleExportAndRemove() {
     // Export first. The doc is only ever removed after this succeeds.
-    if (!runExport()) {
+    if (!(await runExport())) {
       setStage("closed");
       reportExportFailure();
       return;
@@ -161,7 +167,7 @@ export default function ExportButton({
           </>
         ) : (
           <>
-            <i className="p-icon--export"></i> Export CSV
+            <i className="p-icon--export"></i> Export
           </>
         )}
       </button>
@@ -198,7 +204,7 @@ export default function ExportButton({
               </div>
             </div>
             <p>
-              The CSV does not record approval, so anyone reading it will take every row as signed
+              The export does not record approval, so anyone reading it will take every row as signed
               off. Approve the outstanding questions first, or export anyway if you know that is what
               you want.
             </p>
@@ -237,17 +243,33 @@ export default function ExportButton({
                 </p>
               </div>
             </div>
+            <ModeToggle
+              options={[
+                { value: "xlsx", label: "Excel (formatted)" },
+                { value: "csv", label: "CSV (plain)" },
+              ]}
+              value={format}
+              onChange={setFormat}
+              ariaLabel="Export format"
+              className="export-format-toggle"
+            />
+            <p className="u-text--muted p-text--small">
+              {format === "xlsx"
+                ? "Ready to send: question ID, question and final response (the edited answer where there is one), formatted and grouped by section. Unanswered questions are included with a blank response."
+                : "Every column, unformatted: question, original answer, edited answer, context URL and rating."}
+            </p>
             <p className="u-text--muted p-text--small">
               {!docId
                 ? "This doc is not in the shared list, so there is nothing to remove."
                 : isAdmin
-                  ? "Export and remove downloads the CSV and then takes this doc out of the shared list, so the team stops seeing docs nobody works on anymore. You will be asked to confirm before anything is removed."
-                  : "Export downloads the CSV and adds it to the completed list. Removing the doc from the shared list afterwards is for admins."}
+                  ? "Export and remove downloads the file and then takes this doc out of the shared list, so the team stops seeing docs nobody works on anymore. You will be asked to confirm before anything is removed."
+                  : "Export downloads the file and adds it to the completed list. Removing the doc from the shared list afterwards is for admins."}
             </p>
             <footer className="p-modal__footer">
               <button
                 className="p-button--base u-no-margin--bottom"
                 onClick={() => setStage("closed")}
+                disabled={preparing}
               >
                 Cancel
               </button>
@@ -255,7 +277,7 @@ export default function ExportButton({
                 <button
                   className="p-button--negative u-no-margin--bottom"
                   onClick={handleExportAndRemove}
-                  disabled={!isAdmin}
+                  disabled={!isAdmin || preparing}
                   title={isAdmin ? undefined : ADMIN_ONLY_HINT}
                 >
                   Export and remove
@@ -264,8 +286,9 @@ export default function ExportButton({
               <button
                 className="p-button--positive u-no-margin--bottom"
                 onClick={handleExportOnly}
+                disabled={preparing}
               >
-                Export
+                {preparing ? "Preparing…" : "Export"}
               </button>
             </footer>
           </div>
@@ -295,7 +318,7 @@ export default function ExportButton({
               </div>
             </div>
             <p>
-              The CSV has downloaded, so that is your copy. Removing takes the doc out of the file
+              The export has downloaded, so that is your copy. Removing takes the doc out of the file
               loader for everyone, and it cannot be undone.
             </p>
             <footer className="p-modal__footer">

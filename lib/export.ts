@@ -1,6 +1,7 @@
 import { markExported } from './savedFiles';
 import { archiveProject } from './archive';
-import { buildCsv, csvFilenameFor, downloadCsv } from './csv';
+import { buildCsv, csvFilenameFor, downloadBlob, downloadCsv } from './csv';
+import { buildClientXlsx, xlsxFilenameFor } from './xlsx';
 import { auth } from './firebase';
 import type { ParsedQAFile } from './types';
 
@@ -11,12 +12,19 @@ import type { ParsedQAFile } from './types';
  * loader's per-row export has none of it and fetches it first (`getSavedFile` plus
  * `getSessionOverlays`), which is the only difference between the two paths.
  */
+/**
+ * `xlsx` is the client-facing, formatted spreadsheet (lib/xlsx.ts); `csv` the plain columns it always
+ * was, for feeding another tool. Only the download differs — archiving and the export stamp are the same.
+ */
+export type ExportFormat = 'xlsx' | 'csv';
+
 export interface ProjectExportInput {
+  format: ExportFormat;
   data: ParsedQAFile;
   editedAnswers: Record<string, string>;
   ratings: Record<string, number>;
   contextUrls: Record<string, string>;
-  /** The *source* JSON name. The CSV name is derived from it — see `csvFilenameFor`. */
+  /** The *source* JSON name. The download name is derived from it — see `exportFilenameFor`. */
   sourceFilename: string | null;
   /** Saved-file id. Null for a document that never came from the bank: nothing to archive or stamp. */
   docId: string | null;
@@ -54,14 +62,31 @@ export interface ProjectExportResult {
  * to disk, and refusing to complete an export that has visibly happened because a bookkeeping write
  * failed would be worse than a missing archive row.
  */
-export function exportProject(input: ProjectExportInput): ProjectExportResult {
-  const { data, editedAnswers, ratings, contextUrls, sourceFilename, docId } = input;
-  const downloadName = csvFilenameFor(sourceFilename);
+export function exportFilenameFor(format: ExportFormat, sourceFilename: string | null): string {
+  return format === 'xlsx' ? xlsxFilenameFor(sourceFilename) : csvFilenameFor(sourceFilename);
+}
 
-  const csv = buildCsv(data, { editedAnswers, ratings, contextUrls });
-  if (!downloadCsv(csv, downloadName)) {
-    return { downloaded: false, downloadName, archived: null };
+/**
+ * Async because the workbook is: ExcelJS is loaded on demand and writes its buffer asynchronously. The
+ * result still means what it did — `downloaded` is only true once the browser has been handed the file,
+ * which is what export-and-remove waits on before removing anything.
+ */
+export async function exportProject(input: ProjectExportInput): Promise<ProjectExportResult> {
+  const { format, data, editedAnswers, ratings, contextUrls, sourceFilename, docId } = input;
+  const downloadName = exportFilenameFor(format, sourceFilename);
+
+  let downloaded: boolean;
+  if (format === 'xlsx') {
+    try {
+      const title = (sourceFilename ?? 'Results').replace(/\.json$/i, '');
+      downloaded = downloadBlob(await buildClientXlsx({ data, editedAnswers, title }), downloadName);
+    } catch {
+      downloaded = false;
+    }
+  } else {
+    downloaded = downloadCsv(buildCsv(data, { editedAnswers, ratings, contextUrls }), downloadName);
   }
+  if (!downloaded) return { downloaded: false, downloadName, archived: null };
 
   if (!docId) return { downloaded: true, downloadName, archived: null };
 

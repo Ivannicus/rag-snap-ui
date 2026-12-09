@@ -162,13 +162,9 @@ export default function FileLoader({
                     disabled={openingId !== null}
                     className="file-loader__saved-file"
                   >
-                    <i
-                      className={
-                        openingId === f.id
-                          ? "p-icon--spinner u-animation--spin"
-                          : "p-icon--file"
-                      }
-                    ></i>
+                    {/* No per-row icon: the file glyph on every row was noise (the Projects button keeps
+                        its own), and the spinner that replaced it while opening is covered by the
+                        "Opening…" line below the name. */}
                     <span className="file-loader__saved-file-info">
                       <span className="file-loader__saved-file-name">{f.filename}</span>
                       <span className="u-text--muted p-text--small u-no-margin--bottom file-loader__saved-file-uploader">

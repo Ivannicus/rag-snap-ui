@@ -7,6 +7,29 @@ export interface QAItem {
    * `id`. rag-cli calls this `source`; parseQAFile normalises both into this field.
    */
   section?: string;
+  /**
+   * The LLM judge's verdict on the AI answer, when the batch was judged (rag-snap's answer judge).
+   * Absent on an unjudged file. Seeded into the room as the question's `judge` comment, which is
+   * what the reviewer acts on; see lib/judge.ts.
+   */
+  judgment?: JudgeVerdict;
+}
+
+/**
+ * One answer's verdict from the LLM judge, normalised by parseQAFile from rag-snap's `judgment`.
+ *
+ * Either `confidence` (a scored verdict) or `error` (the judge could not assess the row) is set, never
+ * neither. No field is ever `undefined`: the doc is written to RTDB as-is, and RTDB refuses undefined.
+ * The rating is not stored — it is derived from `confidence` by `judgeRatingFor`, as rag-snap derives it.
+ */
+export interface JudgeVerdict {
+  /** 1–5. */
+  confidence?: number;
+  issues?: string[];
+  comment?: string;
+  error?: string;
+  /** The confidence before rag-snap's consistency pass lowered it; set only when it did. */
+  preConsistencyConfidence?: number;
 }
 
 /** One resolved section, real or inferred. `key` is what filters and grouping match on. */
@@ -32,11 +55,15 @@ export interface RawQAItem {
   section?: string;
   /** rag-cli's name for the section label. */
   source?: string;
+  /** rag-snap's judge verdict, untrusted until parseQAFile normalises it. */
+  judgment?: unknown;
 }
 
 export interface QAFile {
   generated_at: string;
   model: string;
+  /** rag-snap's run-level judge summary; present only on a judged run. */
+  judge?: { model?: unknown };
   /** Some files use "results", spec says "result" — we handle both */
   results?: RawQAItem[];
   result?: RawQAItem[];
@@ -46,6 +73,12 @@ export interface ParsedQAFile {
   generated_at: string;
   model: string;
   items: QAItem[];
+  /**
+   * The model that judged the batch. Present exactly when the run was judged, which is what separates
+   * "this question has no verdict because the judge failed on it" from "nothing was judged at all".
+   * Empty when the run was judged but did not name its model.
+   */
+  judgeModel?: string;
 }
 
 /**
@@ -127,7 +160,8 @@ export interface SessionState {
   hasLegacyItemAssignment?: boolean;
   /**
    * item.id -> that question's comment thread, oldest first. Read-only in `SessionState` terms: the
-   * thread is never seeded, and every change goes through the granular writers in lib/session.ts
+   * only seed is the LLM judge's comment (written by `ensureSession` from `QAItem.judgment`, not from
+   * this map), and every change goes through the granular writers in lib/session.ts
    * (`addComment`, `setCommentResolved`, `deleteComment`) and comes back on the next snapshot.
    */
   comments: Record<string, QuestionComment[]>;

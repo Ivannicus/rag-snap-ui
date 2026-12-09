@@ -61,7 +61,8 @@ const MIN_SEGMENT_SIZE = 2;
 
 // ---------------------------------------------------------------------------- tier 1
 
-function explicitLabel(item: QAItem): string | undefined {
+/** An item's producer section label, cleaned; undefined when it has none. Also used by the Excel export. */
+export function explicitLabel(item: QAItem): string | undefined {
   const raw = item.section;
   if (typeof raw !== "string") return undefined;
   // rag-cli writes HTML-escaped, space-padded labels, e.g. " Functional &amp; Technical".

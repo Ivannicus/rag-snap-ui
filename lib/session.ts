@@ -1,6 +1,7 @@
 import { ref, update, remove, onValue, get, push, runTransaction, serverTimestamp } from 'firebase/database';
 import { db } from './firebase';
 import { SECTION_ALGO_VERSION } from './sectioning';
+import { JUDGE_AUTHOR_ID, JUDGE_AUTHOR_NAME, JUDGE_COMMENT_ID, judgeCommentsFor } from './judge';
 import type { ItemStatus, ParsedQAFile, QuestionComment, SessionState } from './types';
 
 /**
@@ -138,6 +139,7 @@ export async function ensureSession(sessionId: string, state: SessionState): Pro
   // Fixed outside the handler: the handler can run more than once, and the node's creation time
   // should not depend on how many attempts contention happened to cost.
   const createdAt = Date.now();
+  const judgeComments = seedJudgeComments(state.data, createdAt);
 
   await runTransaction(sessionRef, (current) => {
     // `undefined` aborts the transaction without writing. The node is already seeded, which is the
@@ -160,9 +162,31 @@ export async function ensureSession(sessionId: string, state: SessionState): Pro
       // later build resolving the same doc differently can notice rather than quietly show every
       // section as unassigned.
       sectionAlgoVersion: SECTION_ALGO_VERSION,
+      // The LLM judge's verdict on each question, as an open comment from the judge. Seeded here, in
+      // the one write that creates the room, so it lands exactly once: the id is fixed rather than a
+      // push id, and this transaction aborts on any room that already exists — which also means a
+      // room seeded before judging existed never receives them.
+      ...(judgeComments ? { comments: judgeComments } : {}),
       createdAt,
     };
   });
+}
+
+/** The seed's `comments` node: one open judge comment per judged question, or null when there are none. */
+function seedJudgeComments(data: ParsedQAFile, createdAt: number) {
+  const texts = judgeCommentsFor(data.items);
+  const out: Record<string, Record<string, StoredComment>> = {};
+  for (const [itemId, text] of Object.entries(texts)) {
+    out[encodeKey(itemId)] = {
+      [JUDGE_COMMENT_ID]: {
+        authorId: JUDGE_AUTHOR_ID,
+        authorName: data.judgeModel ? `${JUDGE_AUTHOR_NAME} (${data.judgeModel})` : JUDGE_AUTHOR_NAME,
+        text,
+        createdAt,
+      },
+    };
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 export function subscribeToSession(

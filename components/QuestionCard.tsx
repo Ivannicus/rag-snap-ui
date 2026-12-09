@@ -7,6 +7,7 @@ import AnswerEditor from "./AnswerEditor";
 import CommentThread from "./CommentThread";
 import { isUnanswered, questionState } from "@/lib/utils";
 import { thisTabId, type PresenceEditor, type PresenceUser } from "@/lib/presence";
+import { JUDGE_AUTHOR_ID, JUDGE_COMMENT_ID, judgeRatingFor, judgeRatingLabel } from "@/lib/judge";
 import type { QAItem, QuestionComment } from "@/lib/types";
 
 /** Which of the two answers the card's single box is showing. */
@@ -369,6 +370,19 @@ export default function QuestionCard({
   const openComments = comments?.filter((c) => !c.resolved).length ?? 0;
 
   /**
+   * The LLM judge's confidence badge. Tied to the judge's own comment rather than to the verdict alone:
+   * it shows while that comment is open, goes when somebody resolves it and comes back on a reopen. A
+   * verdict the judge could not give has a comment but no score, and so no badge. Entirely separate from
+   * the reviewer's star rating.
+   */
+  const judgeConfidence = item.judgment?.confidence;
+  const judgeComment = comments?.find((c) => c.id === JUDGE_COMMENT_ID && c.authorId === JUDGE_AUTHOR_ID);
+  const judgeRating =
+    judgeConfidence !== undefined && judgeComment && !judgeComment.resolved
+      ? judgeRatingFor(judgeConfidence)
+      : null;
+
+  /**
    * Why Approve is disabled, if it is. The section's reason first — not the reviewer, or no reviewer —
    * since it is the one that holds whatever happens on this card. Then open comments: an answer cannot
    * be signed off while somebody's critique of it is still unaddressed, so they are resolved first.
@@ -535,11 +549,10 @@ export default function QuestionCard({
     <>
     <div
       // Hue comes from `questionState`, the one definition of a question's state, so a card's colour
-      // and the band it counts towards on the dashboard cannot disagree. `--edited` is additive rather
-      // than a fourth state: an edit is a fact about a `ready` answer, not a replacement for it.
-      className={`p-card question-card question-card--${state}${
-        state === "ready" && hasEdit ? " question-card--edited" : ""
-      }${outlined ? " question-card--busy" : ""}`}
+      // and the band it counts towards on the dashboard cannot disagree. An edit does not change the hue:
+      // an edited answer is an answer, so it is `ready` and blue like any other, and the Edited badge in
+      // the header is the only thing that marks it. (It used to add an amber `--edited` card on top.)
+      className={`p-card question-card question-card--${state}${outlined ? " question-card--busy" : ""}`}
     >
       {/* Question row — clickable to expand. Two rows inside, not one: the meta row holds the id, the
           status badges and the chevron, and the question text has the full width of the card beneath
@@ -570,6 +583,27 @@ export default function QuestionCard({
                 title={`${openComments} unresolved ${openComments === 1 ? "comment" : "comments"}`}
               >
                 <i className="p-icon--comments" aria-hidden></i> {openComments} Unresolved
+              </span>
+            )}
+
+            {/* LLM judge confidence: the star, at the end like the reviewer's rating badge, takes the verdict's colour (red 1–2 fix or answer, yellow 3–4
+                check or edit, green 5 good). Gone once the judge's comment is resolved. */}
+            {judgeRating && (
+              <span
+                className="section-header__block judge-badge"
+                title={`LLM judge: ${judgeConfidence}/5. ${judgeRatingLabel(judgeRating)}. Resolve the judge's comment to clear this.`}
+              >
+                Judge {judgeConfidence}/5
+                <svg
+                  width="12"
+                  height="12"
+                  fill="currentColor"
+                  viewBox="0 0 20 20"
+                  className={`judge-badge__star judge-badge__star--${judgeRating}`}
+                  aria-hidden
+                >
+                  <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                </svg>
               </span>
             )}
 
@@ -712,7 +746,7 @@ export default function QuestionCard({
                     : ""
                 }`}
               >
-                {renderAnswer(item.answer, searchTerm)}
+                <div className="question-card__answer-scroll">{renderAnswer(item.answer, searchTerm)}</div>
                 {busy && <PresenceBadges editors={editors} meId={myPresence?.memberId} corner="left" />}
                 <div className="question-card__answer-actions">
                   <CopyButton text={item.answer} />
@@ -721,7 +755,7 @@ export default function QuestionCard({
               </div>
             ) : (
               <div className="question-card__answer question-card__answer--edited">
-                {renderAnswer(editedAnswer!, searchTerm)}
+                <div className="question-card__answer-scroll">{renderAnswer(editedAnswer!, searchTerm)}</div>
                 {busy && <PresenceBadges editors={editors} meId={myPresence?.memberId} corner="left" />}
                 {/* Copy survives approval; the two writers do not — an approved answer is frozen
                     until the approval is withdrawn. */}
@@ -753,18 +787,18 @@ export default function QuestionCard({
               the answer box. */}
           {editing ? null : approved ? (
             /* Frozen. The way back is the Withdraw approval button just below. */
-            <p className="u-text--muted p-text--small u-no-margin--bottom">
+            <p className="question-card__lock-note u-text--muted p-text--small u-no-margin--bottom">
               <i className="p-icon--lock-locked" aria-hidden></i> Approved answers can&rsquo;t be
               edited. Withdraw the approval below to change this one.
             </p>
           ) : lockReason ? (
             /* Someone else has the editor open. Ahead of the read-only note below: whichever side of
                the toggle is showing, this is the reason there is nothing to click right now. */
-            <p className="u-text--muted p-text--small u-no-margin--bottom">
+            <p className="question-card__lock-note u-text--muted p-text--small u-no-margin--bottom">
               <i className="p-icon--lock-locked" aria-hidden></i> {lockReason}
             </p>
           ) : viewingOriginal ? (
-            <p className="u-text--muted p-text--small u-no-margin--bottom">
+            <p className="question-card__lock-note u-text--muted p-text--small u-no-margin--bottom">
               <i className="p-icon--lock-locked" aria-hidden></i> The AI&rsquo;s answer is read-only.
               Switch to Edited Answer to make changes.
             </p>

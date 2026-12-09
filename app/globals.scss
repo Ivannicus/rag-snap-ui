@@ -2,6 +2,20 @@
 
 @include vanilla-framework.vanilla;
 
+// The app's scrollbar: thin, a high-contrast thumb on a transparent track, rather than the platform's
+// boxed default — what the Projects dropdown and the Admin lists use, spelled out inline there.
+@mixin app-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--vf-color-border-high-contrast) transparent;
+}
+
+// The same bar for a surface that is dark in both themes (the sidebar), where the theme's high-contrast
+// colour would be dark-on-dark in the light theme.
+@mixin app-scrollbar-on-dark {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+}
+
 // The four-square dashboard glyph on the Cards half of the view toggle, matching the icon beside
 // Overview in the sidebar. Opted in by hand because `vanilla` compiles only its core icon set — the
 // class was already on the button and silently drew nothing, an empty box that still claimed an icon's
@@ -109,6 +123,7 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
+  @include app-scrollbar;
   margin-left: 0.5rem;
 }
 
@@ -444,6 +459,13 @@
   margin-bottom: 1rem;
 }
 
+// The Export dialog's Excel / CSV switch, between the file summary and the description of what the
+// chosen format holds. Brand bar, as on the dashboard's toggles.
+.underline-tabs.export-format-toggle {
+  --underline-tabs-bar: #{vanilla-framework.$color-brand};
+  margin-bottom: 0.75rem;
+}
+
 // The new-project modal's fields. The same label-above-control column the dashboard's controls use
 // (`.overview__control`), stacked rather than in a row because a modal is narrow and both fields carry a
 // line of help text beneath them.
@@ -686,23 +708,16 @@
     gap: 0.25rem;
   }
 
-  // Unresolved comments on a question: the one badge asking somebody to act, so a solid fill rather than
-  // the status tints. Canonical orange, which no status uses — amber is Edited, red is Unanswered — and a
-  // light tint of it read as pink over a blue card, too close to Unanswered. Black text on it is ~5.8:1;
-  // white would be ~3.6:1. Fixed colours rather than theme tokens, since the fill does not change with
-  // the theme either — and the icon is pinned to its dark glyph for the same reason, past the
-  // `.is-dark .p-icon--comments` rule that would otherwise turn it white on orange.
+  // Unresolved comments on a question: a translucent tint of Canonical orange, like the other badges,
+  // with a full-strength orange border so it still reads as orange rather than drifting toward
+  // Unanswered's pink. Orange because no status uses it — amber is Edited, red is Unanswered. Text and
+  // icon follow the theme, as on the other tinted badges, since the fill is translucent and the card
+  // shows through it. The bolder weight is what keeps it the one badge asking somebody to act.
   &--comments {
-    background-color: vanilla-framework.$color-brand;
+    background-color: rgba(vanilla-framework.$color-brand, 0.18);
     border-color: vanilla-framework.$color-brand;
-    color: #000;
     gap: 0.375rem;
     font-weight: 600;
-
-    .p-icon--comments,
-    .is-dark & .p-icon--comments {
-      @include vanilla-framework.vf-icon-comments(vanilla-framework.$colors--light-theme--icon);
-    }
   }
 
   // ── The three workflow bands ──
@@ -766,6 +781,32 @@
     }
   }
 }
+
+// The LLM judge's confidence badge on a question card. An untinted box: the verdict's colour is carried
+// by the star alone, so the badge never reads as a status (red Unanswered, green Approved) or as the
+// reviewer's own gold rating badge. Red 1–2 fix or answer, yellow 3–4 check or edit, green 5 good.
+// The yellow is a darker yellow than the reviewer's #ffd700 star, so the two stay distinguishable and
+// the star stays visible on a light card.
+.judge-badge {
+  gap: 0.25rem;
+}
+
+.judge-badge__star {
+  flex-shrink: 0;
+
+  &--red {
+    color: vanilla-framework.$color-negative;
+  }
+
+  &--yellow {
+    color: #d4a000;
+  }
+
+  &--green {
+    color: vanilla-framework.$color-positive;
+  }
+}
+
 
 .rating-badge-star {
   flex-shrink: 0;
@@ -885,15 +926,21 @@ ol.answer-list {
 }
 
 // The height is set from script to the content's scroll height (`AnswerEditor`'s `fit`), so the box is
-// always exactly as tall as its text. `border-box` so that height includes the borders, which is what
-// the script adds back; `overflow: hidden` because there is never anything to scroll to; no manual
-// resize handle, since the box sizes itself.
+// exactly as tall as its text up to ten lines, and scrolls past that. `border-box` so that height
+// includes the borders, which is what the script adds back. `overflow: hidden` is the default for a
+// box that fits; the script switches it to `auto` once the text outgrows the cap. No manual resize
+// handle, since the box sizes itself.
 .answer-editor__input {
   display: block;
   box-sizing: border-box;
   width: 100%;
   overflow: hidden;
   resize: none;
+  // A little more room on the right than Vanilla's 0.5rem, so the text does not run up against the
+  // scrollbar once the box is long enough to scroll.
+  padding-right: 0.75rem;
+  overscroll-behavior: contain;
+  @include app-scrollbar;
 }
 
 .star-rating {
@@ -1068,18 +1115,30 @@ ol.answer-list {
   z-index: 200;
   width: 16rem;
   max-height: 20rem;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  // The list scrolls, not the panel. Scrolling the panel put its scrollbar hard against the panel's
+  // border; scrolling the list inside the card's padding insets the bar from the edge. A column flex so
+  // the list can shrink to what the 20rem cap leaves it (`min-height: 0` on the list).
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-right: 0.375rem;
 }
 
 .team-member-select__list {
+  @include app-scrollbar;
   display: flex;
   flex-direction: column;
   gap: 0;
   list-style: none;
   margin: 0;
   padding: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  // Room between the names and the scrollbar; padding sits inside the scrollport, so the bar lands to
+  // the right of it.
+  padding-right: 0.375rem;
 }
 
 // A sentence, not an option: it says why the list above it is empty and where the fix lives. Block, so
@@ -1095,6 +1154,9 @@ ol.answer-list {
 .team-member-select__option {
   display: flex;
   align-items: center;
+  // Vanilla's button base sets `justify-content: center`, which centred each option's avatar and name
+  // in the panel, so names of different lengths started at different x. Start, so they line up.
+  justify-content: flex-start;
   gap: 0.5rem;
   width: 100%;
   margin: 0;
@@ -1118,9 +1180,8 @@ ol.answer-list {
 // it — so a collapsed card is filled edge to edge (the header covers it) and an open one only above
 // the answer.
 //
-// One modifier per state, each an outline and a fill. `--edited` comes after `--ready` on purpose, so an
-// edited ready card wears amber on both, matching its outline; approved cards are never given
-// `--edited`, so green always stays green.
+// One modifier per state, each an outline and a fill. There is no edited hue: an edited answer is
+// `ready` and blue like any other, and only its Edited badge marks it.
 .question-card {
   overflow-x: hidden;
 
@@ -1132,11 +1193,6 @@ ol.answer-list {
   &--ready {
     border-color: var(--vf-color-border-information);
     --question-card-fill: var(--vf-color-background-information-default);
-  }
-
-  &--edited {
-    border-color: var(--vf-color-border-caution);
-    --question-card-fill: var(--vf-color-background-caution-default);
   }
 
   &--approved {
@@ -1403,7 +1459,9 @@ ol.answer-list {
 .question-card__answer {
   position: relative;
   padding: 0.75rem;
-  padding-top: 2.5rem;
+  // The bottom strip is kept clear for `.question-card__answer-actions` (bottom-right) and the presence
+  // avatars (bottom-left), so the text starts at the top of the box and never runs under either.
+  padding-bottom: 2.5rem;
   border-radius: 0.25rem;
   background-color: var(--vf-color-background-alt);
 
@@ -1412,8 +1470,9 @@ ol.answer-list {
     border: 1px solid var(--vf-color-border-negative);
   }
 
+  // Outline only: the edited colour on the border marks it as the human's text, while the box keeps the
+  // same neutral fill as the AI answer beside it rather than a full amber fill.
   &--edited {
-    background-color: var(--vf-color-background-caution-default);
     border: 1px solid var(--vf-color-border-caution);
   }
 
@@ -1426,9 +1485,38 @@ ol.answer-list {
   }
 }
 
+// The muted "why there is nothing to click" line under an answer (approved, someone else editing, the
+// AI answer is read-only). A flex row so the lock icon sits centred on the text beside it rather than on
+// its baseline, with a gap so the two never touch. The text after the icon becomes one anonymous flex
+// item, so it still wraps as a paragraph.
+.question-card__lock-note {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+
+  [class*="p-icon"] {
+    flex-shrink: 0;
+  }
+}
+
+// A saved answer's text, capped at ten lines like the editor (`AnswerEditor`'s `MAX_LINES`) and scrolling
+// past that. The scroll is on this inner wrapper rather than on `.question-card__answer`, because the box
+// pins Copy/Edit/Revert and the presence avatars to its bottom corners and would scroll them away with
+// the text. 15rem is ten of the body's 1.5rem lines. Same scrollbar as every other scroller here.
+.question-card__answer-scroll {
+  max-height: 15rem;
+  // Keeps the text clear of the scrollbar: padding sits inside the scrollport, so the bar lands to the
+  // right of it rather than against the words (the same trick as the Projects dropdown).
+  padding-right: 0.375rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  @include app-scrollbar;
+}
+
 .question-card__answer-actions {
   position: absolute;
-  top: 0.5rem;
+  bottom: 0.5rem;
   right: 0.5rem;
   display: flex;
   gap: 0.25rem;
@@ -1444,7 +1532,7 @@ ol.answer-list {
 // `$color-brand`, so one value covers `is-dark` too. Not `--vf-color-accent`, which is teal.
 $presence-colour: vanilla-framework.$color-brand;
 
-// Two classes, so it beats every state hue (`--unanswered` / `--ready` / `--approved` / `--edited`, all
+// Two classes, so it beats every state hue (`--unanswered` / `--ready` / `--approved`, all
 // one class) regardless of source order. The state comes back the moment the last editor leaves.
 .question-card.question-card--busy {
   border-color: $presence-colour;
@@ -1466,18 +1554,20 @@ $presence-colour: vanilla-framework.$color-brand;
 
 // The avatar stack in the corner of whichever box is on screen. Top-right over the editor, where it sits
 // on the right end of the formatting toolbar — 0.5rem centres a 1.25rem avatar on the toolbar's 1.75rem
-// buttons inside its 0.25rem padding. Top-left over the answer box, whose top-right is already
-// `.question-card__answer-actions`, and whose 2.5rem top padding leaves the corner clear of the text.
+// buttons inside its 0.25rem padding. Bottom-left over the answer box, level with
+// `.question-card__answer-actions` at the bottom-right, in the 2.5rem bottom padding that keeps both
+// clear of the text.
 .question-card__presence {
   position: absolute;
-  top: 0.5rem;
   z-index: 1;
 
   &--right {
+    top: 0.5rem;
     right: 0.5rem;
   }
 
   &--left {
+    bottom: 0.5rem;
     left: 0.5rem;
   }
 
@@ -1629,6 +1719,7 @@ $presence-colour: vanilla-framework.$color-brand;
   top: 0;
   height: 100vh;
   overflow-y: auto;
+  @include app-scrollbar-on-dark;
   background-color: #1d1d1d;
   color: #fff;
   display: flex;
@@ -1960,13 +2051,15 @@ $presence-colour: vanilla-framework.$color-brand;
   padding-right: 0.5rem;
   // Stop the page behind from taking over once the list hits either end.
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--vf-color-border-high-contrast) transparent;
+  @include app-scrollbar;
 }
 
 .file-loader__saved-file {
   display: flex;
   align-items: center;
+  // Vanilla's button base sets `justify-content: center`, so a name shorter than the row was centred in
+  // it while long ones filled it — the names did not line up. Start, so every name reads from the left.
+  justify-content: flex-start;
   gap: 0.5rem;
   flex: 1 1 auto;
   min-width: 0;
@@ -3527,8 +3620,7 @@ select.completed-row__status {
   // Remove buttons — it sits inside the scrollport, so the track lands to the right of it.
   padding-right: 0.5rem;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--vf-color-border-high-contrast) transparent;
+  @include app-scrollbar;
 
   // Always the height of the whole bank, capped where it starts scrolling, however many rows a search
   // leaves — every row is `--admin-user-row` tall for exactly this reason.

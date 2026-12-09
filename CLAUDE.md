@@ -399,8 +399,8 @@ Every question has a comment thread, under its Approve row (`components/CommentT
 critiques to address and for a reviewer to say why they will not approve. **Anyone signed in can comment,
 resolve and reopen; only a comment's author can delete it.** Open comments list first, oldest first;
 resolved ones drop to the bottom, fade, and say who resolved them. A card with open comments carries a
-solid-orange `N Unresolved` tag in its header (`.section-header__block--comments`) — orange because no
-status uses it, solid because a tint of it read as Unanswered's pink.
+translucent orange `N Unresolved` tag in its header (`.section-header__block--comments`) — orange because no
+status uses it, with a full-strength orange border so the tint does not read as Unanswered's pink.
 
 ```
 sessions/<id>/comments/<encodeKey(item.id)>/<pushId> = {
@@ -435,6 +435,37 @@ sessions/<id>/comments/<encodeKey(item.id)>/<pushId> = {
   Like the other gates, author-only delete is a UI restriction; RTDB rules do not enforce it.
 - `p-icon--comments` and `p-icon--lock-locked` are not in Vanilla's core set; `globals.scss` opts each in through its mixin, with the
   same `.is-dark` restatement as `p-icon--switcher-dashboard`.
+
+### The LLM judge
+
+rag-snap's answer judge (on its `main`) scores each AI answer 1–5 and writes the verdict into the
+results JSON as `results[].judgment` (`confidence`, `rating`, `issues`, `comment`, `error`,
+`pre_consistency_confidence`), with a run-level `judge` block. The snap handoff carries it through
+untouched. All of it is in `lib/judge.ts`.
+
+- **`parseQAFile` keeps it** as `QAItem.judgment`, normalised (`normalizeJudgment`), and sets
+  `ParsedQAFile.judgeModel` when the run was judged — a `judge` block, or any item carrying a verdict.
+  In a judged run, an answered question with no usable verdict gets an `error` verdict, so it still
+  receives a "something went wrong" comment; an *unanswered* one with no verdict gets nothing and follows
+  the unanswered protocol. A file with no judge data parses exactly as before. **The verdict is stored
+  without `undefined` keys** — the doc goes to RTDB as-is, and RTDB refuses them.
+- **Row references are translated.** The consistency pass names other answers by spreadsheet row
+  ("conflicts with row 14", row N = result index N−2); `translateRowRefs` rewrites them to question ids.
+- **The rating is derived, not stored**: `judgeRatingFor` mirrors rag-snap's `RatingFor` — 5 green (good),
+  3–4 yellow (check or edit), 1–2 red (fix or answer).
+- **The verdict becomes a comment**, seeded by `ensureSession` in the transaction that creates the room,
+  at `comments/<encodeKey(item.id)>/judge` (`JUDGE_COMMENT_ID`) — a fixed id, so it can only land once.
+  A room that already exists is never touched, so **a project opened before this build never gets
+  judge comments**. Author is `JUDGE_AUTHOR_ID` (`llm-judge`), which no `TeamMember.id` can equal, so
+  nobody can delete it; resolving is the way to clear it. A 5/5 still gets a "high confidence" comment.
+  Like any open comment it **blocks approval** until resolved.
+- **The badge follows the comment, not the verdict.** `QuestionCard` shows `Judge N/5` with a star in the
+  rating's colour while the judge comment is open; resolving hides it and reopening brings it back. An
+  `error` verdict has a comment but no badge. The box is untinted so it never reads as a status.
+- **Separate from the reviewer's star rating.** It never fills, gates or feeds `ratings`; "rate before
+  edit" is unchanged.
+- **`hashDoc` ignores the verdict**, so a judged file whose answers match a project already in the bank
+  is a `duplicate` and opens that project, without judge comments if its room predates them.
 
 ### Context URLs are read-only
 
@@ -527,18 +558,18 @@ loading a document to work it out is what the bandwidth rule above forbids.
 
 ### The answer editor and answer formatting
 
-**There is one Edit button**, beside Copy in the top-right of whichever answer box is editable: the AI
+**There is one Edit button**, beside Copy in the bottom-right of whichever answer box is editable: the AI
 answer before the first edit, the Edited Answer after it (the AI side is read-only once an edit exists).
 It is the `editButton` element in `QuestionCard`, shared by both boxes. It replaced a blue "Edit
 response" link under unedited answers and an "Edit again" button on edited ones — do not bring back a
 second control for the same action.
 
 `components/AnswerEditor.tsx` is the edit box: a formatting toolbar (Bold, Italic, Underline, bulleted
-and numbered lists; Ctrl/⌘+B/I/U) over a textarea that **grows to fit its text** (`fit`, re-run on every
+and numbered lists; Ctrl/⌘+B/I/U) over a textarea that **grows to fit its text up to ten lines, then scrolls** (`fit`, `MAX_LINES`, re-run on every
 change and on a width change). Formatting is **plain markdown stored in the answer string** —
 `**bold**`, `*italic*`, `- ` and `1. ` lines — with `<u>…</u>` for underline, which markdown has no
 syntax for. No rich-text model: `editedAnswers` stays a string, so export, `isUnanswered` and the live
-session are untouched, and the CSV carries the markers verbatim.
+session are untouched, and the CSV carries the markers verbatim. The saved answer boxes cap at the same ten lines (`.question-card__answer-scroll`), scrolling inside an inner wrapper so the Copy/Edit/Revert buttons pinned to the box's corner stay put. Every scroller uses the `app-scrollbar` mixin: thin, high-contrast thumb, no track box.
 
 The toolbar edits through `document.execCommand("insertText")` so every click lands on the textarea's
 native undo stack; setting the value from React would wipe it. `renderAnswer` / `renderInline` in
@@ -613,7 +644,7 @@ All of it is in `lib/presence.ts`. Things worth not undoing:
   server timestamp and client clocks drift.
 - **The live map is state behind `samePresence`**, so heartbeats (which change only `ts`) and sweeps
   re-render nothing unless someone arrived or left. Nothing in the inspector tree is memoized.
-- **Tooltips open down and inward** (`p-tooltip` from the answer box's top-left corner,
+- **Tooltips open down and inward** (`p-tooltip` from the answer box's bottom-left corner,
   `p-tooltip--btm-right` from the editor's top-right) because `.question-card` and its body clip overflow.
 - **The lock blocks approval too.** A question with a live editor cannot be approved; only a lost race
   can still close an editor by approval, and then its draft is discarded — see "Who may approve".
@@ -764,6 +795,19 @@ byte. Columns: `Question, Original Answer, Edited Answer, Context URL, Rating`; 
 JSON name with `-export.csv`. `Context URL` is kept even though nothing can fill it any more — see
 "Context URLs are read-only" above.
 
+**The header's Export offers Excel (default) or CSV** (`ExportFormat`, passed to `exportProject`). The
+Excel file is the **client deliverable**, built by `lib/xlsx.ts:buildClientXlsx`: question ID, question
+and final response (`editedAnswers[id]`, else the AI answer, else blank — the model's "does not contain"
+refusal is never sent to a customer), grouped under the producer's own section labels when every item
+has one (`explicitLabel`, *not* `resolveSections`, whose 10-question parts and inferred topics are the
+app's working units). Nothing internal goes in it: no judge, ratings, approvals or comments. Column
+widths and row heights are computed from the content, so new columns are an `ExportColumn` entry, not
+new layout code. Answer markdown becomes Excel rich text. **ExcelJS (~1 MB) is loaded by dynamic import
+inside `buildClientXlsx`** — keep it that way, or it lands in every page load. That makes
+`exportProject` async; `downloaded` still means "handed to the browser", which export-and-remove awaits
+before removing anything. The completed list's re-download and the Projects dropdown's export-and-remove
+stay CSV.
+
 `downloadCsv` returns whether the download was *initiated* — a browser gives no completion callback —
 and that is what gates the removal step of Export-and-remove.
 
@@ -873,7 +917,7 @@ page.tsx
         │   │                      writes sessions/<id>/projectAssignees (NOT the global bank)
         │   ├── FileLoader — upload or pick a saved project; remove (admin-only, RemoveProjectDialog)
         │   ├── ShareButton — copies the ?doc= link
-        │   ├── ExportButton — CSV, archive, optional export-and-remove (admin-only)
+        │   ├── ExportButton — Excel (client-ready, lib/xlsx.ts) or CSV; archive; optional export-and-remove (admin-only)
         ├── OverviewView — the dashboard (own state; metadata + overlay subscriptions)
         │   ├── ManageUsersPanel — "Manage Users": the global team bank. Remove is admin-only and
         │   │                       runs RemoveUserDialog → removeUserFromTool
@@ -896,7 +940,9 @@ page.tsx
         │   ├── [collapse toggle] — hides this section's cards; per doc, via lib/expansion.ts
         │   └── QuestionCard (per item) — no assignment controls; see Assignment
         │       ├── CopyButton, StarRating, AnswerEditor
-        │       ├── CommentThread — per-question comments; resolve / reopen / delete
+        │       ├── CommentThread — per-question comments; resolve / reopen / delete;
+        │       │                   seeded with the LLM judge's verdict (lib/judge.ts)
+        │       ├── [judge badge] — Judge N/5, star coloured by rating; shown while the judge comment is open
         │       ├── [expansion] — owned by AppShell (expandedIds), remembered per doc
         │       └── [Approve / Withdraw approval] — the only writer of itemStatus
         ├── RfpDatabaseView — unrelated RFP search over /rfpDatabase
@@ -935,6 +981,21 @@ SVGs with a square `viewBox` use `preserveAspectRatio="xMidYMid meet"` by defaul
 **5. Use `visibility: hidden` (not `display: none`) to hide placeholder elements.**
 `visibility: hidden` keeps the element in layout so the row height/width stays stable whether or not a file is loaded. The `.header-meta__hidden` utility class does this.
 
+**6. Every scroller uses the app's scrollbar — never the platform default.**
+Any element with `overflow: auto`/`scroll` (either axis) takes `@include app-scrollbar;` from the top of
+`globals.scss`: a thin bar, a high-contrast thumb (dark in the light theme, light in the dark one) and a
+**transparent track** — no white or solid track box behind it. On a surface that is dark in both themes
+(the sidebar) use `@include app-scrollbar-on-dark;` instead. Do not restate the two `scrollbar-*`
+properties inline; a scroller added without the mixin shows the boxed default, which is the thing this
+rule exists to prevent.
+
+**7. Buttons used as list rows need `justify-content: flex-start`.**
+Vanilla's button base sets `justify-content: center`, so a custom class that makes a `button` a flex row
+(a picker option, a project row) centres its contents: long labels fill the row and look fine, short ones
+drift to the middle, and the column stops lining up. Set it explicitly on the row class
+(`.file-loader__saved-file`, `.team-member-select__option`). The empty "Assign" trigger on a project card
+is centred **on purpose**, to sit over "Set date" — leave that one.
+
 #### Custom component patterns
 
 **Square badges (`.section-header__block`)** — the canonical non-pill badge style:
@@ -951,7 +1012,7 @@ SVGs with a square `viewBox` use `preserveAspectRatio="xMidYMid meet"` by defaul
   &--information { background: var(--vf-color-background-information-default); border-color: var(--vf-color-border-information); }
 }
 ```
-Use `--positive` (green) for approved/success, `--information` (blue) for ready/in-progress, `--negative` (red) for unanswered/error, `--caution` (amber) for edited/warning. The same four border colours outline the question cards (`.question-card--approved` / `--ready` / `--unanswered` / `--edited`), so a card and its section badges always read as the same colour. The state's tint fills **only the clickable header** (`--question-card-fill`, painted by `.question-card__header` alone) — a collapsed card is filled edge to edge, an open one only above its answer. Tinting the whole card was too much colour on a page of them.
+Use `--positive` (green) for approved/success, `--information` (blue) for ready/in-progress, `--negative` (red) for unanswered/error, `--caution` (amber) for edited/warning. The state colours outline the question cards (`.question-card--approved` / `--ready` / `--unanswered`), so a card and its section badges always read as the same colour. **There is no edited card hue**: an edited answer is `ready`, so its card is blue like any other answered question, and the amber Edited badge in its header is the only thing that marks the edit. The state's tint fills **only the clickable header** (`--question-card-fill`, painted by `.question-card__header` alone) — a collapsed card is filled edge to edge, an open one only above its answer. Tinting the whole card was too much colour on a page of them.
 
 **Hiding a collapsed panel.** Use `display: none` (`.section-cards.is-collapsed`), or `visibility: hidden` where an animation has to play out first (`.question-card__body.is-collapsed`, which delays the `visibility` flip by the length of the collapse). Never `max-height: 0` alone — the contents stay in the tab order and the accessibility tree, which is how the Approve button became reachable on a card nobody could see.
 

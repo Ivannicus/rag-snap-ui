@@ -1,4 +1,5 @@
-import type { QAFile, QAItem, ParsedQAFile, SectionInfo, SectionMap } from "./types";
+import type { JudgeVerdict, QAFile, QAItem, ParsedQAFile, SectionInfo, SectionMap } from "./types";
+import { normalizeJudgment, translateRowRefs } from "./judge";
 
 /** Phrase that marks an answer as "not found in context" */
 const UNANSWERED_PREFIX = "The provided context does not contain";
@@ -66,6 +67,12 @@ export function parseQAFile(json: unknown): ParsedQAFile {
     }
   }
 
+  // A run is judged when rag-snap wrote its summary block, or — for a file trimmed of it — when any
+  // item carries a verdict. Only then does a missing verdict mean "the judge failed on this one".
+  const judged =
+    (typeof obj.judge === "object" && obj.judge !== null) ||
+    rawItems.some((item) => typeof item?.judgment === "object" && item.judgment !== null);
+
   const idCounts = new Map<string, number>();
   const items: QAItem[] = rawItems.map((item, idx) => {
     if (!item.id || !item.question || item.answer === undefined) {
@@ -82,15 +89,44 @@ export function parseQAFile(json: unknown): ParsedQAFile {
     // Keep an explicit section label if the producer sent one, under either name. Without this
     // the only section signal left is the id, which flat-id files do not carry.
     const section = item.section ?? item.source;
+    const judgment = judged ? judgmentFor(item.judgment, item.answer) : null;
     return {
       id,
       question: item.question,
       answer: item.answer,
       ...(typeof section === "string" && section.trim() ? { section } : {}),
+      ...(judgment ? { judgment } : {}),
     };
   });
 
-  return { generated_at: obj.generated_at, model: obj.model, items };
+  // The consistency pass names other answers by spreadsheet row (index + 2); say which question
+  // instead. Done after every id is final, since de-duplication can rename the one a row points at.
+  for (const item of items) {
+    if (item.judgment?.comment) {
+      item.judgment.comment = translateRowRefs(item.judgment.comment, (i) => items[i]?.id);
+    }
+  }
+
+  const judgeModel =
+    typeof obj.judge?.model === "string" ? obj.judge.model.trim() : "";
+
+  return {
+    generated_at: obj.generated_at,
+    model: obj.model,
+    items,
+    ...(judged ? { judgeModel } : {}),
+  };
+}
+
+/**
+ * One item's verdict in a judged run. A question with no usable verdict still gets one saying the judge
+ * failed on it — unless the AI left it unanswered, which already says everything the reviewer needs
+ * (the unanswered protocol), so no judge note is added.
+ */
+function judgmentFor(raw: unknown, answer: string): JudgeVerdict | null {
+  const verdict = normalizeJudgment(raw) ?? { error: "No verdict was recorded for this answer." };
+  if (verdict.confidence === undefined && isUnanswered(answer)) return null;
+  return verdict;
 }
 
 /**

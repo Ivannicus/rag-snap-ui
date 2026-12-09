@@ -75,7 +75,9 @@ export default function RemoveProjectDialog({
         return;
       }
 
-      const { downloaded, archived } = exportProject({
+      // CSV here, as before: this is the bookkeeping copy taken on the way out, not a client deliverable.
+      const { downloaded, archived } = await exportProject({
+        format: "csv",
         data: saved.data,
         editedAnswers: overlays.editedAnswers,
         ratings: overlays.ratings,
