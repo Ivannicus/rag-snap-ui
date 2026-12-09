@@ -1,4 +1,4 @@
-import type { JudgeVerdict, QAItem } from './types';
+import type { JudgeVerdict, QAItem, QuestionComment } from './types';
 
 /**
  * The LLM judge's side of a question: rag-snap's answer judge scores every AI answer 1–5 and leaves a
@@ -39,6 +39,49 @@ const RATING_ACTION: Record<JudgeRating, string> = {
 
 export function judgeRatingLabel(rating: JudgeRating): string {
   return RATING_ACTION[rating];
+}
+
+/**
+ * How urgently a question needs a human, as the judge's verdict puts it — the inverse of its confidence:
+ * 1–2 high, 3–4 medium, 5 low. A verdict the judge could not give (`error`, no score) is **high**: nobody,
+ * human or model, has checked that answer yet.
+ */
+export type JudgePriority = 'high' | 'medium' | 'low';
+
+/** Highest first — the order the filter lists them in. */
+export const JUDGE_PRIORITIES: readonly JudgePriority[] = ['high', 'medium', 'low'];
+
+export const JUDGE_PRIORITY_LABEL: Record<JudgePriority, string> = {
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+};
+
+const PRIORITY_BY_RATING: Record<JudgeRating, JudgePriority> = {
+  red: 'high',
+  yellow: 'medium',
+  green: 'low',
+};
+
+export function judgePriorityFor(verdict: JudgeVerdict): JudgePriority {
+  return verdict.confidence === undefined ? 'high' : PRIORITY_BY_RATING[judgeRatingFor(verdict.confidence)];
+}
+
+/**
+ * A question's priority while it still stands, or null. It stands while the judge's comment is open:
+ * resolving the comment is how a reviewer says "dealt with", so the badge goes and the question drops out
+ * of the priority filter, and a reopen brings both back. No judge comment (an unjudged file, or a room
+ * seeded before judge comments existed) means no priority. The card's badge and the filter both read
+ * this, so they cannot disagree about which questions are on the list.
+ */
+export function openJudgePriority(
+  item: QAItem,
+  comments: readonly QuestionComment[] | undefined
+): JudgePriority | null {
+  if (!item.judgment) return null;
+  const judgeComment = comments?.find((c) => c.id === JUDGE_COMMENT_ID && c.authorId === JUDGE_AUTHOR_ID);
+  if (!judgeComment || judgeComment.resolved) return null;
+  return judgePriorityFor(item.judgment);
 }
 
 function isConfidence(n: unknown): n is number {

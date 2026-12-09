@@ -29,15 +29,18 @@ export function lockPageScroll(): () => void {
   const root = document.documentElement;
 
   if (locks === 0) {
-    // The scrollbar's width has to be handed back as padding, or the page jumps sideways the moment it
-    // stops being scrollable. Zero on overlay-scrollbar platforms, where nothing was taking up space and
-    // nothing needs giving back.
-    const scrollbarWidth = window.innerWidth - root.clientWidth;
+    // Hiding the page's overflow removes its scrollbar, and everything sized from the window's width
+    // widens by the bar's width. Measured rather than predicted: whatever width the page gained by hiding
+    // the bar is handed back as padding, so nothing on the page moves. Zero on overlay-scrollbar
+    // platforms, where nothing was taking up space. (`scrollbar-gutter: stable` on the root does not
+    // help here: Chrome drops the gutter under the root's `overflow: hidden`.)
     previousOverflow = root.style.overflow;
     previousPaddingRight = root.style.paddingRight;
+    const widthBefore = root.clientWidth;
     root.style.overflow = "hidden";
-    if (scrollbarWidth > 0) {
-      root.style.paddingRight = `${scrollbarWidth}px`;
+    const gained = root.clientWidth - widthBefore;
+    if (gained > 0) {
+      root.style.paddingRight = `${gained}px`;
     }
   }
   locks += 1;

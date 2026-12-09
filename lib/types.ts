@@ -91,12 +91,19 @@ export interface Filters {
   status: FilterStatus;
   // "" = all sections; otherwise a SectionInfo.key (e.g. "1", "CP", "3~2", "inferred:4");
   // "assignee:<TeamMember.id>" / "reviewer:<TeamMember.id>" = the sections that member
-  // is the assignee/reviewer of
+  // is the assignee/reviewer of; "priority:<high|medium|low>" = the questions whose open judge
+  // comment puts them at that LLM attention priority
   section: string;
   search: string;
 }
 
 export interface PersonFilterOption {
+  value: string;
+  label: string;
+}
+
+/** An LLM attention priority filter: `value` is "priority:high" | "priority:medium" | "priority:low". */
+export interface PriorityFilterOption {
   value: string;
   label: string;
 }

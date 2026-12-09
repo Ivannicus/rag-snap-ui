@@ -32,7 +32,9 @@ export default function TeamMemberSelect({
   onClear,
 }: Props) {
   const [open, setOpen] = useState(false);
-  const [panelPosition, setPanelPosition] = useState<{ top: number; left: number } | null>(null);
+  const [panelPosition, setPanelPosition] = useState<{ top: number; left: number; width: number } | null>(
+    null
+  );
   const wrapperRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -77,8 +79,12 @@ export default function TeamMemberSelect({
   function handleToggleOpen(e: MouseEvent) {
     e.stopPropagation();
     if (!open && buttonRef.current) {
-      const rect = buttonRef.current.getBoundingClientRect();
-      setPanelPosition({ top: rect.bottom + 8, left: rect.left });
+      // The list is exactly as wide as the box it drops from, and lines up with its left edge — the
+      // dropdown rule's "as wide as its trigger". The box is the bordered section-header slot when there
+      // is one (the trigger sits inside its padding), otherwise the trigger itself.
+      const anchor = buttonRef.current.closest(".section-header__block") ?? buttonRef.current;
+      const rect = anchor.getBoundingClientRect();
+      setPanelPosition({ top: rect.bottom + 4, left: rect.left, width: rect.width });
     }
     setOpen((o) => !o);
   }
@@ -116,7 +122,7 @@ export default function TeamMemberSelect({
       {open && panelPosition && (
         <div
           className="p-card team-member-select__panel"
-          style={{ top: panelPosition.top, left: panelPosition.left }}
+          style={{ top: panelPosition.top, left: panelPosition.left, width: panelPosition.width }}
         >
           <ul className="team-member-select__list">
             <li>
@@ -143,7 +149,10 @@ export default function TeamMemberSelect({
                   className="team-member-select__option"
                 >
                   <TeamMemberAvatar member={m} />
-                  <span>{m.name}</span>
+                  {/* Ellipsed, with the whole name on hover: the list is only as wide as its box now. */}
+                  <span className="team-member-select__option-name" title={m.name}>
+                    {m.name}
+                  </span>
                 </button>
               </li>
             ))}

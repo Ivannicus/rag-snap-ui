@@ -16,6 +16,29 @@
   scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
 }
 
+// ── The dropdown rule ─────────────────────────────────────────────────────────────────────────────
+//
+// Every dropdown's list — the shared `Dropdown`, the team-member pickers, Projects, Manage Users and
+// Manage Team Members — is held to one height and scrolls inside it with the app's scrollbar. The
+// scrollbar's gutter is reserved whether or not the list overflows (`scrollbar-gutter: stable`), so the
+// bar fills a fixed slot when it appears rather than shoving the options sideways. A new dropdown uses
+// `@include dropdown-list;` on its scrolling list and nothing else; a panel holding two lists passes each
+// a share of the height (`@include dropdown-list($dropdown-max-height * 0.5)`), so the panel as a whole
+// still never passes it. Native `<select>`s are not used at all — see `components/Dropdown.tsx`.
+$dropdown-max-height: 20rem;
+
+@mixin dropdown-list($max-height: $dropdown-max-height) {
+  @include app-scrollbar;
+  max-height: $max-height;
+  // A flex child refuses to shrink below its content without this, and would push past the cap.
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  // A wheel that reaches either end stays in the list instead of scrolling the page behind it.
+  overscroll-behavior: contain;
+}
+
 // The four-square dashboard glyph on the Cards half of the view toggle, matching the icon beside
 // Overview in the sidebar. Opted in by hand because `vanilla` compiles only its core icon set — the
 // class was already on the button and silently drew nothing, an empty box that still claimed an icon's
@@ -60,6 +83,13 @@
 
 .is-dark .p-icon--lock-locked {
   @include vanilla-framework.vf-icon-lock-locked(vanilla-framework.$colors--dark-theme--icon);
+}
+
+// The circular arrow on a resolved comment's Reopen button. Not compiled by `vanilla` either.
+@include vanilla-framework.vf-p-icon-restart;
+
+.is-dark .p-icon--restart {
+  @include vanilla-framework.vf-icon-restart(vanilla-framework.$colors--dark-theme--icon);
 }
 
 // The page glyph on project rows — the Projects dropdown, the Admin tab, the remove-project dialog and
@@ -232,8 +262,10 @@
 // running the full width of the content area: 64rem is the column the app used before the inspector
 // widened to 80rem for the section headers. The padding is `.app-main`'s, so at widths below the cap the
 // bar's edges still line up with the cards'.
+// As wide as the inspector's `app-main--wide` below it, so the bar lines up with the cards and every
+// control — status, dropdown, search, count, Refresh and Clear filters — holds one line.
 .filter-bar-wrapper {
-  max-width: 64rem;
+  max-width: 80rem;
   margin: 1.5rem auto 0;
   padding: 0 1rem;
 }
@@ -284,8 +316,119 @@
 // labels and team members — so the row's width changed from project to project, and in one with a long
 // name the dropdown grew to its cap and "Clear filters" no longer fitted on the line. Fixed, the row is
 // the same in every project; a long name is clipped in the closed box and shown in full in the list.
+//
+// Firm length, both ways: options longer than `MAX_OPTION_CHARS` are cut with "…" in `FilterBar`, which
+// is what keeps the open list no wider than this box, and the closed box ellipses whatever it shows
+// should a label still overrun it.
 .filter-bar__select {
-  width: 14rem;
+  // 16rem: the widest group heading, "Filter by LLM attention priority", fits whole at the heading size.
+  width: 16rem;
+}
+
+// ── The shared dropdown (`components/Dropdown.tsx`) ──
+//
+// The trigger *is* a Vanilla select as far as the stylesheet is concerned: extending `select` gives it
+// every rule Vanilla and this file write for one — the input background, the bottom border, the themed
+// chevron, padding, focus ring, and any context rule like `.overview__control select` — so a dropdown
+// swapped in for a select draws at exactly the same size. Only what a `<button>` does differently from
+// a `<select>` is restated: its text is centred and wraps by default.
+.app-dropdown {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-dropdown__trigger {
+  @extend select;
+  display: block;
+  // No margin on any side. Every select this replaced carried `u-no-margin--bottom`. And Vanilla gives a
+  // `button` a 1rem right margin unless it is its parent's last child — which the trigger is only while
+  // closed: opening appends the panel after it, the margin switched on, and the 16px came out of the
+  // filter bar's search box every time the section dropdown opened.
+  margin: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  // Vanilla's select sets `text-overflow: ''` (a native control clips silently); a button wants the
+  // ellipsis. This rule is later in the file than the extended one, so it wins at equal specificity.
+  text-overflow: ellipsis;
+
+  &:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.app-dropdown__panel {
+  position: fixed;
+  // Above Vanilla's `.p-modal` (150), as `.team-member-select__panel` is, for the same reason.
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0.25rem 0 0.25rem 0.25rem;
+  overflow: hidden;
+}
+
+.app-dropdown__list {
+  @include dropdown-list;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  outline: none;
+}
+
+.app-dropdown__group-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+// The heading outranks its options: larger, semibold and in the full text colour, with the options under
+// it a step smaller (below), so a long list reads as a few labelled groups rather than one run of names.
+// Not upper-cased: capitals and tracking made "Filter by LLM attention priority" too wide for the list.
+// Ellipsed like an option should one still overrun, full text on hover.
+//
+// Drawn on a grey band across the list, as the browser's own optgroup headings were, so each group starts
+// at an unmistakable bar. `background-active`, not `background-hover`: the hover grey is what a pointed-at
+// option turns, and a heading the same shade would look like a choice under the pointer. That token is
+// darker than hover in both themes (#e0e0e0 light, #373737 dark), so the band reads the same way in each.
+.app-dropdown__group-label {
+  display: block;
+  margin-top: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  background-color: var(--vf-color-background-active);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-dropdown__option {
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+
+  // Grouped options are indented under their heading, as a native optgroup draws them, and a step
+  // smaller than it. Ungrouped options (a plain list, or "All sections" above the groups) keep the
+  // body size.
+  .app-dropdown__group-list & {
+    padding: 0.25rem 0.5rem 0.25rem 1rem;
+    font-size: 0.875rem;
+  }
+
+  &.is-active {
+    background-color: var(--vf-color-background-hover);
+  }
+
+  &.is-selected {
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 vanilla-framework.$color-brand;
+  }
 }
 
 // Two fixes so the search box has the height it looks like it has, and the count beside it centres on it.
@@ -336,6 +479,43 @@
   }
 }
 
+// Room for "999 / 999" in tabular figures, right-aligned against Refresh, so the count changing — 9 to
+// 10 results, say — never changes its width and so never moves the search box beside it.
+.filter-bar__count {
+  min-width: 9ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+// A link like "Clear filters" beside it. The wrapper is the tooltip's anchor; Vanilla's 1.5rem button
+// margin would push the link away from the count it belongs to.
+.filter-bar__refresh-wrap {
+  display: inline-flex;
+}
+
+.filter-bar__refresh {
+  margin: 0;
+}
+
+// A question card kept on screen only because it matched the filter earlier: dashed and faded, so it
+// reads as on its way out, with a badge saying why. Full strength on hover or focus, since it is still a
+// working card.
+.question-card--stale {
+  border-style: dashed;
+  opacity: 0.7;
+  transition: opacity 150ms ease;
+
+  &:hover,
+  &:focus-within {
+    opacity: 1;
+  }
+}
+
+.question-card__stale-badge {
+  border-style: dashed;
+  font-style: italic;
+}
+
 .header-manage-users {
   position: relative;
   flex-shrink: 0;
@@ -352,6 +532,14 @@
   left: 0;
   z-index: 20;
   width: 20rem;
+}
+
+// Its two lists ("On this project", "Add to project") under the dropdown rule, each held to half the
+// height so the panel as a whole never passes it and both headings always stay in view. Uncapped, a full
+// team bank ran the panel off the bottom of the window.
+.project-team__list {
+  @include dropdown-list($dropdown-max-height * 0.5);
+  padding-right: 0.5rem;
 }
 
 // Headings for the two lists in the project team panel, which the bank panel does not need because it
@@ -391,11 +579,10 @@
   // sidebar's 100.
   z-index: 40;
   width: 20rem;
-  // Capped like the Projects dropdown (`.file-loader__panel`), with only the list scrolling. Uncapped,
+  // The list inside is capped by the dropdown rule (`.manage-users__list`), so the panel is too. Uncapped,
   // a long bank ran the panel past the bottom of the window, which made the page tall enough to grow a
   // scrollbar — and the scrollbar's width shoved every right-aligned button in this row 16px left
-  // whenever the panel opened. 66vh from just under the header always ends inside the window.
-  max-height: 66vh;
+  // whenever the panel opened.
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -786,31 +973,49 @@
   }
 }
 
-// The LLM judge's confidence badge on a question card. An untinted box: the verdict's colour is carried
-// by the star alone, so the badge never reads as a status (red Unanswered, green Approved) or as the
-// reviewer's own gold rating badge. Red 1–2 fix or answer, yellow 3–4 check or edit, green 5 good.
-// The yellow is a darker yellow than the reviewer's #ffd700 star, so the two stay distinguishable and
-// the star stays visible on a light card.
-.judge-badge {
-  gap: 0.25rem;
+// The LLM attention priority badge on a question card, from the judge's verdict. Tinted with the
+// priority's own colour — negative for High, caution for Medium, positive for Low — so it reads at a glance
+// what the judge thinks the question needs. Those tints also mean Unanswered, Edited and Approved on these
+// cards, so the badge carries signal bars (one to three filled) and says "Priority:" to stay distinct from
+// a status.
+.priority-badge {
+  gap: 0.375rem;
+  font-weight: 600;
+
+  &--high {
+    background-color: var(--vf-color-background-negative-default);
+    border-color: var(--vf-color-border-negative);
+    --priority-badge-bar: #{vanilla-framework.$color-negative};
+  }
+
+  &--medium {
+    background-color: var(--vf-color-background-caution-default);
+    border-color: var(--vf-color-border-caution);
+    --priority-badge-bar: #{vanilla-framework.$color-caution};
+  }
+
+  &--low {
+    background-color: var(--vf-color-background-positive-default);
+    border-color: var(--vf-color-border-positive);
+    --priority-badge-bar: #{vanilla-framework.$color-positive};
+  }
 }
 
-.judge-badge__star {
+// Unlit bars are a faint outline of the same shape, so every badge shows three bars and the count of lit
+// ones is what differs.
+.priority-badge__bars {
   flex-shrink: 0;
 
-  &--red {
-    color: vanilla-framework.$color-negative;
+  rect {
+    fill: currentColor;
+    opacity: 0.2;
   }
 
-  &--yellow {
-    color: #d4a000;
-  }
-
-  &--green {
-    color: vanilla-framework.$color-positive;
+  rect.is-on {
+    fill: var(--priority-badge-bar);
+    opacity: 1;
   }
 }
-
 
 .rating-badge-star {
   flex-shrink: 0;
@@ -1117,11 +1322,13 @@ ol.answer-list {
   // picker in the new-project modal unusable. Nothing in the app should ever cover an open dropdown, so
   // this is raised globally rather than modified per context.
   z-index: 200;
+  // The fallback only: `TeamMemberSelect` sets the width inline from the box it drops from, so the list
+  // is never wider than its trigger. `TeamMemberMultiSelect` keeps this, since its compact trigger on a
+  // project card is far narrower than a usable list.
   width: 16rem;
-  max-height: 20rem;
-  // The list scrolls, not the panel. Scrolling the panel put its scrollbar hard against the panel's
-  // border; scrolling the list inside the card's padding insets the bar from the edge. A column flex so
-  // the list can shrink to what the 20rem cap leaves it (`min-height: 0` on the list).
+  // The list scrolls, not the panel, and the list carries the cap (the dropdown rule). Scrolling the
+  // panel put its scrollbar hard against the panel's border; scrolling the list inside the card's
+  // padding insets the bar from the edge.
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1129,17 +1336,13 @@ ol.answer-list {
 }
 
 .team-member-select__list {
-  @include app-scrollbar;
+  @include dropdown-list;
   display: flex;
   flex-direction: column;
   gap: 0;
   list-style: none;
   margin: 0;
   padding: 0;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   // Room between the names and the scrollbar; padding sits inside the scrollport, so the bar lands to
   // the right of it.
   padding-right: 0.375rem;
@@ -1153,6 +1356,13 @@ ol.answer-list {
   padding: 0.375rem 0.5rem;
   font-size: 0.875rem;
   line-height: 1.4;
+}
+
+.team-member-select__option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .team-member-select__option {
@@ -1607,10 +1817,20 @@ $presence-colour: vanilla-framework.$color-brand;
   border-radius: 0.25rem;
   background-color: var(--vf-color-background-default);
 
+  // Resolved: the content fades, the controls do not. Fading the whole box took Reopen with it, and a
+  // button at half strength reads as disabled — the one thing on a resolved comment you can act on looked
+  // like it could not be clicked.
   &.is-resolved {
     border-left-color: var(--vf-color-border-low-contrast);
     background-color: transparent;
-    opacity: 0.55;
+
+    .team-member-avatar,
+    .comment-thread__author,
+    .comment-thread__meta > .u-text--muted,
+    .comment-thread__text,
+    .comment-thread__resolved {
+      opacity: 0.55;
+    }
   }
 }
 
@@ -1641,6 +1861,20 @@ $presence-colour: vanilla-framework.$color-brand;
   button {
     margin: 0;
     border-color: var(--vf-color-border-high-contrast);
+  }
+
+  // Reopen: the same high-contrast outline as Resolve and Delete, with its own icon, a little faded to
+  // sit with the resolved comment but never as faded as the text (which reads as disabled). Full strength
+  // on hover or focus, with Vanilla's own base-button hover fill, so it plainly answers the pointer.
+  button.comment-thread__reopen {
+    gap: 0.375rem;
+    opacity: 0.8;
+    transition: opacity 150ms ease;
+
+    &:hover,
+    &:focus-visible {
+      opacity: 1;
+    }
   }
 }
 
@@ -2026,9 +2260,8 @@ $presence-colour: vanilla-framework.$color-brand;
   position: fixed;
   z-index: 20;
   width: 20rem;
-  // Never run to the bottom of the screen, no matter how many files are saved.
-  max-height: 66vh;
-  // Column layout so the upload button keeps its place and only the file list scrolls.
+  // Never runs to the bottom of the screen however many files are saved: the list inside is capped by
+  // the dropdown rule. Column layout so the upload button keeps its place and only the file list scrolls.
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2044,18 +2277,11 @@ $presence-colour: vanilla-framework.$color-brand;
 // Also the Manage Users list, so the two dropdowns scroll alike.
 .file-loader__saved-list,
 .manage-users__list {
+  @include dropdown-list;
   flex: 1 1 auto;
-  // Without this a flex child refuses to shrink below its content height, so the panel would grow
-  // past max-height instead of scrolling.
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
   // Keep the scrollbar clear of the Remove buttons. Padding sits inside the scrollport, so the
   // track lands to the right of it rather than on top of the buttons.
   padding-right: 0.5rem;
-  // Stop the page behind from taking over once the list hits either end.
-  overscroll-behavior: contain;
-  @include app-scrollbar;
 }
 
 .file-loader__saved-file {
@@ -2191,8 +2417,8 @@ mark.rfp-highlight {
 
 .rfp-search-bar__date {
   flex-shrink: 0;
-  width: auto;
-  min-width: 10rem;
+  width: 12rem;
+  margin-bottom: 0;
 }
 
 .rfp-results-list__cards {
@@ -2359,9 +2585,11 @@ $card-field-height: 1.75rem;
   // the row's own `margin-bottom` and not from a stray form default.
   margin-bottom: 0;
 
-  select {
-    width: auto;
-    min-width: 10rem;
+  // A fixed width, where the native select it replaced sized itself to its longest option: a button
+  // sizes itself to the *chosen* one, which would resize the control on every pick. 13rem holds the
+  // longest sort option ("Least complete first") whole; a longer owner name ellipses.
+  .app-dropdown__trigger {
+    width: 13rem;
     margin-bottom: 0;
   }
 }
@@ -3248,9 +3476,9 @@ $card-field-height: 1.75rem;
   // Vanilla gives a `<label>` a bottom margin, which would push this below the heading's baseline.
   margin-bottom: 0;
 
-  select {
-    width: auto;
-    min-width: 13rem;
+  // Fixed, for the reason `.overview__control`'s is; 15rem holds "Archived — export only" whole.
+  .app-dropdown__trigger {
+    width: 15rem;
     margin-bottom: 0;
   }
 }
@@ -3364,14 +3592,14 @@ $card-field-height: 1.75rem;
 
 // The deal-outcome dropdown.
 //
-// Typed as `select.completed-row__status` (0,1,1) rather than on the class alone, because every metric
-// here is one Vanilla already sets on a bare `select` at (0,1,0) — and the background is restated at
-// `select:hover` (0,1,1), which a single class would lose to the moment the pointer crossed it. The
-// hover rule below is (0,1,2) and settles it.
+// Typed as `.app-dropdown__trigger.completed-row__status` (0,2,0) rather than on the class alone,
+// because every metric here is one Vanilla already sets on a select — which the trigger extends, at
+// (0,1,0) — and the background is restated on hover at (0,2,0), which a single class would lose to the
+// moment the pointer crossed it. The hover rule below is (0,3,0) and settles it.
 //
 // Only `background-color` is touched, never `background`: the chevron is a `background-image` on the
 // same element, and the shorthand would take it with it.
-select.completed-row__status {
+.app-dropdown__trigger.completed-row__status {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -3429,9 +3657,8 @@ select.completed-row__status {
     max-width: none;
   }
 
-  select.completed-row__status {
-    width: auto;
-    min-width: 8.5rem;
+  .app-dropdown__trigger.completed-row__status {
+    width: 11.5rem;
   }
 
   .completed-row__action {

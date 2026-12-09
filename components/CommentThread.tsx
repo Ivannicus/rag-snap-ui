@@ -87,9 +87,10 @@ export default function CommentThread({
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); onSetResolved(comment.id, false); }}
-                      className="p-button--base is-dense u-no-margin--bottom"
+                      title="Reopen this comment"
+                      className="p-button--base is-dense u-no-margin--bottom comment-thread__reopen"
                     >
-                      Reopen
+                      <i className="p-icon--restart" aria-hidden></i> Reopen
                     </button>
                   ) : (
                     <button

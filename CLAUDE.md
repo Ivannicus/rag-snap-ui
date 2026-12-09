@@ -91,6 +91,18 @@ library:
 - `teamMembers: TeamMember[]` — the global team bank (not part of `SessionState`)
 - `filters: Filters` — read through `effectiveFilters`, which drops a person filter whose option has
   gone rather than showing an empty list. `OverviewView` does the same with `effectiveOwnerFilter`
+- **The filter dropdown** is the shared `Dropdown` (see Vanilla rule 8). Person options are the bare
+  name, under "Filter by assignee" / "Filter by reviewer"; the closed box says "Assignee: …" /
+  "Reviewer: …" (`selectedLabel`), since the name alone would not say which.
+- **A card that stops matching the filter is kept, not dropped.** Matching is recomputed on every
+  change (an approval, a resolved judge comment, a collaborator's reassignment), and removing a card the
+  moment it stopped matching pulled it out from under its reader. `keptMatches` holds every id that has
+  matched under the current `filterKey` (doc + filters + `filterRefresh`); a kept id that no longer
+  matches is rendered with a "No longer matches filter" badge (`question-card--stale`, dashed and faded).
+  Changing or clearing the filter, opening another doc, or the filter bar's inline **Refresh** (a link
+  like Clear filters, always present, disabled at zero, with "N no longer match" in a hover tooltip)
+  starts the set again from what matches now. It is adjusted during render, not
+  in an effect, so no render ever drops a card first. The `N / M` count is matches only
 - `override` / `viewState` — which cards are expanded and which sections are collapsed, per doc
 - `darkMode: boolean` (persisted to `localStorage`)
 - `docId: string | null` — the open project; **also its session id** (see below)
@@ -398,7 +410,9 @@ reach `sectionReviewers/$section` — a data migration, not a rules edit.
 Every question has a comment thread, under its Approve row (`components/CommentThread.tsx`), for
 critiques to address and for a reviewer to say why they will not approve. **Anyone signed in can comment,
 resolve and reopen; only a comment's author can delete it.** Open comments list first, oldest first;
-resolved ones drop to the bottom, fade, and say who resolved them. A card with open comments carries a
+resolved ones drop to the bottom, fade, and say who resolved them. **Only the content fades, never the
+buttons**: fading the whole box made Reopen look disabled, so it keeps the high-contrast outline with a
+`p-icon--restart`, only lightly faded (0.8), and goes to full strength on hover. A card with open comments carries a
 translucent orange `N Unresolved` tag in its header (`.section-header__block--comments`) — orange because no
 status uses it, with a full-strength orange border so the tint does not read as Unanswered's pink.
 
@@ -459,9 +473,17 @@ untouched. All of it is in `lib/judge.ts`.
   judge comments**. Author is `JUDGE_AUTHOR_ID` (`llm-judge`), which no `TeamMember.id` can equal, so
   nobody can delete it; resolving is the way to clear it. A 5/5 still gets a "high confidence" comment.
   Like any open comment it **blocks approval** until resolved.
-- **The badge follows the comment, not the verdict.** `QuestionCard` shows `Judge N/5` with a star in the
-  rating's colour while the judge comment is open; resolving hides it and reopening brings it back. An
-  `error` verdict has a comment but no badge. The box is untinted so it never reads as a status.
+- **The badge is a priority, and it follows the comment, not the verdict.** `QuestionCard` shows
+  `Priority: High | Medium | Low` — the inverse of confidence (`judgePriorityFor`: 1–2 High, 3–4 Medium,
+  5 Low) — tinted negative/caution/positive with signal bars, while the judge comment is open; resolving
+  hides it and reopening brings it back. An `error` verdict (no score) is **High**: nobody has checked that
+  answer. The 1–5 score stays in the judge's comment and the badge's tooltip. The bars and the
+  "Priority:" label are what keep it from reading as a status, whose tints it shares.
+- **Filterable from the toolbar.** `FilterBar`'s one dropdown gains a "Filter by LLM attention priority"
+  group, first, above assignee and reviewer, offered only for a judged file (`judgeModel` set), each level
+  with its live count. The value is `priority:<level>` in `filters.section`, read by `parsePriorityFilter`
+  in `AppShell` the same way as the person filters (a real section key wins). **Badge, counts and filter
+  all go through `openJudgePriority`**, so a resolved judge comment leaves all three at once.
 - **Separate from the reviewer's star rating.** It never fills, gates or feeds `ratings`; "rate before
   edit" is unchanged.
 - **`hashDoc` ignores the verdict**, so a judged file whose answers match a project already in the bank
@@ -933,7 +955,7 @@ page.tsx
         │   │   └── TeamMemberMultiSelect — project owners
         │   ├── CompletedProjectsList — archive rows; reopen or regenerate CSV
         │   └── MyAssignments — the signed-in user's sections + owned projects
-        ├── FilterBar — status toggle, section/person dropdown, search
+        ├── FilterBar — status toggle, section/person/LLM-priority dropdown, search
         ├── SectionGroup (per section)
         │   ├── TeamMemberSelect ×2 — section assignee + reviewer, offered from the project's owners
         │   │                          (sectionAssignees / sectionReviewers)
@@ -942,7 +964,7 @@ page.tsx
         │       ├── CopyButton, StarRating, AnswerEditor
         │       ├── CommentThread — per-question comments; resolve / reopen / delete;
         │       │                   seeded with the LLM judge's verdict (lib/judge.ts)
-        │       ├── [judge badge] — Judge N/5, star coloured by rating; shown while the judge comment is open
+        │       ├── [priority badge] — Priority: High/Medium/Low from the judge; shown while the judge comment is open
         │       ├── [expansion] — owned by AppShell (expandedIds), remembered per doc
         │       └── [Approve / Withdraw approval] — the only writer of itemStatus
         ├── RfpDatabaseView — unrelated RFP search over /rfpDatabase
@@ -993,8 +1015,40 @@ rule exists to prevent.
 Vanilla's button base sets `justify-content: center`, so a custom class that makes a `button` a flex row
 (a picker option, a project row) centres its contents: long labels fill the row and look fine, short ones
 drift to the middle, and the column stops lining up. Set it explicitly on the row class
-(`.file-loader__saved-file`, `.team-member-select__option`). The empty "Assign" trigger on a project card
+(`.file-loader__saved-file`, `.team-member-select__option`). Rule 8 below covers the rest of a dropdown. The empty "Assign" trigger on a project card
 is centred **on purpose**, to sit over "Set date" — leave that one.
+
+**8. Every dropdown follows the dropdown rule — no native `<select>`, ever.**
+A native select's open list is drawn by the browser: as wide as its longest option, as tall as the
+browser likes, with the platform scrollbar — none of which the page can style. So:
+
+- **Single-choice dropdowns use `components/Dropdown.tsx`.** Its trigger `@extend`s `select` in the
+  stylesheet, so it draws exactly as a Vanilla select (and picks up any context rule written for one);
+  give it a **fixed width**, because a button sizes to the chosen option, not the longest. Groups replace
+  `<optgroup>`; `selectedLabel` lets the closed box say more than the option. Keyboard: arrows,
+  Home/End, Enter/Space, Escape, Tab, type-ahead. Do not wrap it in a `<label>` — a label forwards clicks
+  on the options to the trigger and reopens it; use a `<div>` and `ariaLabel`.
+- **Every dropdown list takes `@include dropdown-list;`** (top of `globals.scss`): capped at
+  `$dropdown-max-height` (20rem), the `app-scrollbar` thumb, `scrollbar-gutter: stable` so the bar fills a
+  reserved slot instead of shifting the options, and contained overscroll. A panel with two lists gives
+  each a share (`dropdown-list($dropdown-max-height * 0.5)`, as Manage Team Members does) so the panel
+  as a whole never passes the cap. The cap lives on the list, not the panel.
+- **The list is as wide as its trigger** (never under 12rem) and long labels ellipse with the full text
+  on hover, rather than the list widening. `TeamMemberSelect` (section assignee/reviewer) matches the
+  bordered `.section-header__block` slot it sits in, exactly, left edges aligned. `TeamMemberMultiSelect`
+  is the one exception and keeps its 16rem: its compact trigger on a card is narrower than a usable list.
+- **Opening a dropdown must not move the page.** Two things moved it, both fixed and both easy to bring
+  back. The trigger must carry `margin: 0`: Vanilla gives a `button` a 1rem right margin unless it is the
+  last child, and opening appends the panel after the trigger — so the trigger gained 16px on open and
+  the filter bar's search box lost it. And `lockPageScroll` (`overflow: hidden` on the root, used by every
+  dropdown and modal) hides the page scrollbar; it measures the width that gained and pads it back.
+  `scrollbar-gutter: stable` on the root is no substitute — Chrome drops the gutter under `overflow:
+  hidden`.
+
+Where it is applied today: `Dropdown` in the filter bar, the dashboard's Sort by / Owner / Status, the
+completed list's Show filter and per-row deal status, and the RFP date filter; `dropdown-list` on those
+plus `TeamMemberSelect`, `TeamMemberMultiSelect`, Projects (`FileLoader`), Manage Users and Manage Team
+Members (`ProjectTeamPanel`).
 
 #### Custom component patterns
 

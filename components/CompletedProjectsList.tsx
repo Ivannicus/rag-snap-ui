@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { getArchivedPayload } from "@/lib/archive";
 import { buildCsv, csvFilenameFor, downloadCsv } from "@/lib/csv";
 import { formatTimestamp } from "@/lib/utils";
+import Dropdown from "./Dropdown";
 import type { ArchivedProjectMeta, DealStatus } from "@/lib/types";
 
 /**
@@ -11,7 +12,7 @@ import type { ArchivedProjectMeta, DealStatus } from "@/lib/types";
  *
  * Two different axes in one control, which is deliberate: a reader looking through finished work asks
  * which of these is still open for revision and which of these was won in the same breath, and a second
- * dropdown for two or three options each would be more chrome than the list itself. The `<optgroup>`s —
+ * dropdown for two or three options each would be more chrome than the list itself. The groups —
  * "Record status" and "Deal outcome" — are what keep the two legible as separate questions.
  */
 type CompletedFilter = "all" | "reopen" | "csv" | DealStatus;
@@ -67,7 +68,7 @@ interface Props {
  * of the export.
  *
  * Each row also carries the deal's outcome, which is the one thing here a reader can still change.
- * It is a `<select>` rather than a badge because reporting it is the point — a badge would need a
+ * It is a dropdown rather than a badge because reporting it is the point — a badge would need a
  * second control beside it to do the same job.
  */
 export default function CompletedProjectsList({
@@ -145,30 +146,29 @@ export default function CompletedProjectsList({
       </h3>
 
       {archived.length > 0 && (
-        <label className="completed-list__filter">
+        <div className="completed-list__filter">
           <span className="u-text--muted p-text--small">Show</span>
-          <select
+          {/* "Record status", not "Availability" or "Status": the dashboard above already has a Status
+              filter over active projects, and two controls on one screen labelled the same thing
+              filtering different populations is worse than a slightly longer word. A div, not a
+              label: see `.overview__control`'s note in OverviewView. */}
+          <Dropdown
+            ariaLabel="Show"
             value={filter}
-            onChange={(e) => setFilter(e.target.value as CompletedFilter)}
-            className="u-no-margin--bottom"
-          >
-            <option value="all">All records</option>
-            {/* "Record status", not "Availability" or "Status": the dashboard above already has a Status
-                filter over active projects, and two controls on one screen labelled the same thing
-                filtering different populations is worse than a slightly longer word. */}
-            <optgroup label="Record status">
-              <option value="reopen">Open for revision</option>
-              <option value="csv">Archived — export only</option>
-            </optgroup>
-            <optgroup label="Deal outcome">
-              {DEAL_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </label>
+            onChange={setFilter}
+            groups={[
+              { options: [{ value: "all", label: "All records" }] },
+              {
+                label: "Record status",
+                options: [
+                  { value: "reopen", label: "Open for revision" },
+                  { value: "csv", label: "Archived — export only" },
+                ],
+              },
+              { label: "Deal outcome", options: DEAL_OPTIONS },
+            ]}
+          />
+        </div>
       )}
     </div>
   );
@@ -234,18 +234,13 @@ export default function CompletedProjectsList({
                   {formatTimestamp(entry.exportedAt)}
                 </span>
 
-                <select
+                <Dropdown
+                  ariaLabel={`Deal status for ${entry.filename}`}
                   value={entry.dealStatus}
-                  onChange={(e) => onChangeDealStatus(entry.id, e.target.value as DealStatus)}
-                  aria-label={`Deal status for ${entry.filename}`}
+                  onChange={(status) => onChangeDealStatus(entry.id, status)}
                   className={`completed-row__status${tint ? ` completed-row__status--${tint}` : ""}`}
-                >
-                  {DEAL_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+                  groups={[{ options: DEAL_OPTIONS }]}
+                />
 
                 {stillLive ? (
                   <button

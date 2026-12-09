@@ -62,6 +62,8 @@ interface Props {
   myPresence?: PresenceUser;
   /** item.id -> that question's comment thread, oldest first. */
   comments: Record<string, QuestionComment[]>;
+  /** Questions shown although they no longer match the filter; each is badged as such. */
+  staleIds: ReadonlySet<string>;
   onAddComment: (id: string, text: string) => Promise<void>;
   onSetCommentResolved: (id: string, commentId: string, resolved: boolean) => void;
   onDeleteComment: (id: string, commentId: string) => void;
@@ -102,6 +104,7 @@ export default function SectionGroup({
   questionEditors,
   myPresence,
   comments,
+  staleIds,
   onAddComment,
   onSetCommentResolved,
   onDeleteComment,
@@ -277,6 +280,7 @@ export default function SectionGroup({
             editors={questionEditors[item.id]}
             myPresence={myPresence}
             comments={comments[item.id]}
+            noLongerMatches={staleIds.has(item.id)}
             onAddComment={onAddComment}
             onSetCommentResolved={onSetCommentResolved}
             onDeleteComment={onDeleteComment}
