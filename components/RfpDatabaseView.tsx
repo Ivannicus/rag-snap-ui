@@ -48,9 +48,14 @@ export default function RfpDatabaseView() {
     return Array.from(dates).sort();
   }, [records]);
 
+  // A chosen date that has since dropped out of the data (a re-import, say) filters by nothing visible:
+  // the dropdown has no option for it to show. So it reads as "all dates" instead, the same way
+  // `effectiveFilters` drops a person filter whose option has gone, without needing an effect.
+  const effectiveDateFilter = availableDates.includes(dateFilter) ? dateFilter : "";
+
   const filtered = useMemo(
-    () => searchRfpRecords(records, query, dateFilter || undefined),
-    [records, query, dateFilter]
+    () => searchRfpRecords(records, query, effectiveDateFilter || undefined),
+    [records, query, effectiveDateFilter]
   );
 
   const searchTerms = useMemo(
@@ -88,7 +93,7 @@ export default function RfpDatabaseView() {
       <RfpSearchBar
         query={query}
         onQueryChange={setQuery}
-        dateFilter={dateFilter}
+        dateFilter={effectiveDateFilter}
         onDateFilterChange={setDateFilter}
         availableDates={availableDates}
       />
@@ -97,7 +102,7 @@ export default function RfpDatabaseView() {
         records={filtered}
         loading={loading}
         totalCount={records.length}
-        hasQuery={query.trim().length > 0 || dateFilter.length > 0}
+        hasQuery={query.trim().length > 0 || effectiveDateFilter.length > 0}
         searchTerms={searchTerms}
       />
     </main>

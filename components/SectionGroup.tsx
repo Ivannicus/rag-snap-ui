@@ -114,8 +114,12 @@ export default function SectionGroup({
   // The section's own tallies, through `questionState` so they are the same three disjoint buckets the
   // dashboard counts and the card hues use. Ready and Approved are counted separately: a section is
   // only finished when its Ready count reaches zero, which a single "Answered" figure could not show.
+  //
+  // Matches only: a card kept on screen after it stopped matching the filter (`staleIds`) is not
+  // counted, so these agree with the filter bar's `N / M`, which counts matches only too.
+  const matching = items.filter((item) => !staleIds.has(item.id));
   const counts = { unanswered: 0, ready: 0, approved: 0 };
-  for (const item of items) {
+  for (const item of matching) {
     counts[questionState(item.answer, editedAnswers[item.id], itemStatus[item.id] === "approved")]++;
   }
 
@@ -143,6 +147,16 @@ export default function SectionGroup({
     ? "Assign a reviewer to approve."
     : sectionReviewer !== myMemberId
     ? `Only ${reviewer?.name ?? "the reviewer"} can approve.`
+    : undefined;
+  /**
+   * Why this user may not reopen the LLM judge's comment, or undefined when they may. Same gate as
+   * approving, for the same person: resolving the judge's comment is the reviewer's "dealt with", so
+   * putting it back is the reviewer's call too. Other people's comments stay open to everyone.
+   */
+  const judgeReopenDisabledReason = !sectionReviewer
+    ? "Assign a reviewer to reopen the LLM judge's comment."
+    : sectionReviewer !== myMemberId
+    ? `Only ${reviewer?.name ?? "the reviewer"} can reopen the LLM judge's comment.`
     : undefined;
 
   /**
@@ -210,8 +224,8 @@ export default function SectionGroup({
         </div>
 
         <span className="section-header__slot section-header__slot--questions section-header__block">
-          <span className="section-header__count">{items.length}</span>
-          {items.length === 1 ? "Question" : "Questions"}
+          <span className="section-header__count">{matching.length}</span>
+          {matching.length === 1 ? "Question" : "Questions"}
         </span>
         {/* The three bands, always all three, in `STATUS_BANDS` order. A band at zero keeps its box and
             says 0, but drops its tint and fades: the slot stays put, so the boxes after it do not slide
@@ -273,6 +287,7 @@ export default function SectionGroup({
             contextUrl={contextUrls[item.id]}
             approved={itemStatus[item.id] === "approved"}
             approveDisabledReason={approveDisabledReason}
+            judgeReopenDisabledReason={judgeReopenDisabledReason}
             onApprove={onApprove}
             onUnapprove={onUnapprove}
             open={expandedIds[item.id] === true}

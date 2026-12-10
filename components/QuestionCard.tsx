@@ -34,6 +34,8 @@ interface Props {
    * section's reviewer; shown in place of the usual hint beside the button.
    */
   approveDisabledReason?: string;
+  /** Why this user may not reopen the LLM judge's comment (the section reviewer's alone), or undefined. */
+  judgeReopenDisabledReason?: string;
   onApprove: (id: string) => void;
   onUnapprove: (id: string) => void;
   /** Expansion is owned by AppShell, so it outlives this card's mount and is remembered per doc. */
@@ -299,6 +301,7 @@ export default function QuestionCard({
   contextUrl,
   approved,
   approveDisabledReason,
+  judgeReopenDisabledReason,
   onApprove,
   onUnapprove,
   open,
@@ -325,6 +328,21 @@ export default function QuestionCard({
   const [answerMode, setAnswerMode] = useState<AnswerMode>("edited");
   const [revertRequested, setRevertRequested] = useState(false);
   const [confirmingWithdraw, setConfirmingWithdraw] = useState(false);
+  /**
+   * A comment action waiting on "are you sure": posting a comment, or reopening the LLM judge's, on an
+   * approved question. Either one is a fresh objection to an answer somebody signed off on, so it
+   * withdraws the approval, and an open comment is what approving waits on anyway: leaving the approval
+   * standing would say "signed off" and "has an issue" at once. Confirmed first because, like Withdraw
+   * approval, it undoes a sign-off that only the section's reviewer can put back.
+   */
+  const [pendingCommentAction, setPendingCommentAction] = useState<{
+    kind: "add" | "reopen-judge";
+    proceed: () => Promise<void> | void;
+  } | null>(null);
+  // Somebody else withdrew the approval while this was asking: there is nothing left to warn about, and
+  // the question is no longer one whose comments withdraw anything. Dropped during render, like the
+  // editor reset on approval below; a draft comment stays in its box to be posted normally.
+  if (pendingCommentAction && !approved) setPendingCommentAction(null);
 
   const unanswered = isUnanswered(item.answer);
   const hasEdit = editedAnswer !== undefined;
@@ -924,6 +942,9 @@ export default function QuestionCard({
               questionId={item.id}
               comments={comments}
               myMemberId={myPresence?.memberId}
+              approved={approved}
+              judgeReopenDisabledReason={judgeReopenDisabledReason}
+              onConfirmWithdraw={(kind, proceed) => setPendingCommentAction({ kind, proceed })}
               onAdd={(text) => onAddComment(item.id, text)}
               onSetResolved={(commentId, resolved) => onSetCommentResolved(item.id, commentId, resolved)}
               onDelete={(commentId) => onDeleteComment(item.id, commentId)}
@@ -974,6 +995,54 @@ export default function QuestionCard({
               }}
             >
               Withdraw approval
+            </button>
+          </footer>
+        </div>
+      </div>
+    )}
+
+    {/* Withdraws only once the action has gone through: a refused comment comes back to its box and
+        leaves the approval where it was. */}
+    {pendingCommentAction && (
+      <div className="p-modal" role="dialog" aria-modal="true" aria-labelledby="comment-withdraw-title">
+        <div className="p-modal__dialog">
+          <header className="p-modal__header">
+            <h2 className="p-modal__title" id="comment-withdraw-title">
+              {pendingCommentAction.kind === "add"
+                ? "Comment on an approved answer?"
+                : "Reopen the LLM judge\u2019s comment?"}
+            </h2>
+          </header>
+          {/* `{" "}` for the same reason as the withdraw dialog above. */}
+          <p>
+            Question {item.id}{" "}
+            is approved. {pendingCommentAction.kind === "add" ? "Posting this comment" : "Reopening it"}{" "}
+            withdraws the approval, so the question goes back to needing review. The section&rsquo;s
+            reviewer will need to resolve the comment and approve it again.
+          </p>
+          <footer className="p-modal__footer">
+            <button
+              className="p-button--base u-no-margin--bottom"
+              onClick={() => setPendingCommentAction(null)}
+            >
+              Cancel
+            </button>
+            <button
+              className="p-button--negative u-no-margin--bottom"
+              onClick={() => {
+                const { proceed } = pendingCommentAction;
+                setPendingCommentAction(null);
+                Promise.resolve()
+                  .then(proceed)
+                  .then(
+                    () => onUnapprove(item.id),
+                    () => {}
+                  );
+              }}
+            >
+              {pendingCommentAction.kind === "add"
+                ? "Post and withdraw approval"
+                : "Reopen and withdraw approval"}
             </button>
           </footer>
         </div>

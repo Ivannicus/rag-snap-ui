@@ -47,6 +47,12 @@ interface Props<V extends string> {
   /** Extra classes on the trigger, which is what carries the dropdown's size and any tint. */
   className?: string;
   disabled?: boolean;
+  /**
+   * What the closed box says when `value` is not one of the options. Without it the box shows the first
+   * option's label, as a native select would. Either way it is never blank: an empty box gave no sign of
+   * what the control was set to.
+   */
+  placeholder?: string;
 }
 
 /** The narrowest an open list is drawn, so a small trigger (a table cell's status) still has readable options. */
@@ -70,6 +76,7 @@ export default function Dropdown<V extends string>({
   ariaLabel,
   className,
   disabled = false,
+  placeholder,
 }: Props<V>) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<PanelPlacement | null>(null);
@@ -83,7 +90,10 @@ export default function Dropdown<V extends string>({
   const options = groups.flatMap((g) => g.options);
   const selectedIndex = options.findIndex((o) => o.value === value);
   const selected = options[selectedIndex];
-  const triggerText = selected ? selected.selectedLabel ?? selected.label : "";
+  const fallback = options[0];
+  const triggerText = selected
+    ? selected.selectedLabel ?? selected.label
+    : placeholder ?? (fallback ? fallback.selectedLabel ?? fallback.label : "");
   const optionId = (i: number) => `${baseId}-opt-${i}`;
 
   // Close on a press anywhere else. `pointerdown` rather than a capturing `click` that cancels the

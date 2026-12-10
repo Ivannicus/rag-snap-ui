@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { removeSavedFile } from "@/lib/savedFiles";
-import { exportFilenameFor, exportProject, type ExportFormat } from "@/lib/export";
+import { buildExportXlsx, exportFilenameFor, exportProject, type ExportFormat } from "@/lib/export";
 import ModeToggle from "./ModeToggle";
 import { ADMIN_ONLY_HINT } from "@/lib/admins";
 import type { ParsedQAFile } from "@/lib/types";
@@ -40,6 +40,14 @@ interface Props {
  */
 type Stage = "closed" | "warn-unapproved" | "choose" | "confirm-remove";
 
+/** An Excel file built for one set of inputs. `blob` is null when the build failed. */
+interface BuiltXlsx {
+  data: ParsedQAFile;
+  editedAnswers: Record<string, string>;
+  sourceFilename: string | null;
+  blob: Blob | null;
+}
+
 export default function ExportButton({
   data,
   editedAnswers,
@@ -59,8 +67,39 @@ export default function ExportButton({
   const [removing, setRemoving] = useState(false);
   /** Excel by default: it is the formatted, client-ready file. CSV stays for feeding other tools. */
   const [format, setFormat] = useState<ExportFormat>("xlsx");
-  /** True while the file is being built — the workbook takes a moment, and a second click must not race it. */
-  const [preparing, setPreparing] = useState(false);
+  /**
+   * The Excel file is built while the dialog is open, not on the click, so the click can hand it to the
+   * browser at once — see `exportProject` for why the download must not wait on the build. It is
+   * rebuilt whenever what it was built from changes (a collaborator's edit landing while the dialog is
+   * open), and only a file built from what is on screen now is used: `currentXlsx` is null otherwise,
+   * and the buttons wait on it.
+   */
+  const [builtXlsx, setBuiltXlsx] = useState<BuiltXlsx | null>(null);
+  const currentXlsx =
+    builtXlsx &&
+    builtXlsx.data === data &&
+    builtXlsx.editedAnswers === editedAnswers &&
+    builtXlsx.sourceFilename === sourceFilename
+      ? builtXlsx
+      : null;
+  /** True while the file is being built — the workbook takes a moment, and the buttons wait on it. */
+  const preparing = stage === "choose" && format === "xlsx" && currentXlsx === null;
+
+  useEffect(() => {
+    if (stage !== "choose" || format !== "xlsx") return;
+    let cancelled = false;
+    buildExportXlsx({ data, editedAnswers, sourceFilename })
+      .then(
+        (blob) => blob,
+        () => null
+      )
+      .then((blob) => {
+        if (!cancelled) setBuiltXlsx({ data, editedAnswers, sourceFilename, blob });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stage, format, data, editedAnswers, sourceFilename]);
 
   const editCount = Object.keys(editedAnswers).length;
   const ratingCount = Object.keys(ratings).length;
@@ -78,17 +117,23 @@ export default function ExportButton({
    * The archive write is the one piece of the bookkeeping worth surfacing: it is the difference
    * between being able to re-download this project from the completed list later and not.
    */
-  async function runExport(): Promise<boolean> {
-    setPreparing(true);
-    const { downloaded, archived } = await exportProject({
-      format,
-      data,
-      editedAnswers,
-      ratings,
-      contextUrls,
-      sourceFilename,
-      docId,
-    }).finally(() => setPreparing(false));
+  function runExport(): boolean {
+    let result;
+    try {
+      result = exportProject({
+        format,
+        data,
+        editedAnswers,
+        ratings,
+        contextUrls,
+        sourceFilename,
+        docId,
+        xlsx: currentXlsx?.blob,
+      });
+    } catch {
+      return false;
+    }
+    const { downloaded, archived } = result;
     if (!downloaded) return false;
 
     archived
@@ -115,8 +160,8 @@ export default function ExportButton({
     );
   }
 
-  async function handleExportOnly() {
-    if (!(await runExport())) {
+  function handleExportOnly() {
+    if (!runExport()) {
       setStage("closed");
       reportExportFailure();
       return;
@@ -125,9 +170,9 @@ export default function ExportButton({
     setStage("closed");
   }
 
-  async function handleExportAndRemove() {
+  function handleExportAndRemove() {
     // Export first. The doc is only ever removed after this succeeds.
-    if (!(await runExport())) {
+    if (!runExport()) {
       setStage("closed");
       reportExportFailure();
       return;

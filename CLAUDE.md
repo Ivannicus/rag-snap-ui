@@ -300,6 +300,8 @@ to its content, so a long name or an extra badge pushed the toggle onto another 
 section to the next. The widths are `--section-col-*` custom properties on `.section-header`; the same
 reasoning as `.project-list__row` applies, including **no `auto` track**.
 
+- **Counts are of matching cards only.** A card kept after it stopped matching the filter (`staleIds`)
+  is not counted, so the header agrees with the filter bar's `N / M`.
 - **All three bands always render**, in `STATUS_BANDS` order. A band at zero keeps its box and says `0`,
   but drops its tint and fades (`.section-header__block--zero`), so a slot is never empty and the boxes
   after it never slide. The count is padded to three digits through the shared
@@ -409,7 +411,14 @@ reach `sectionReviewers/$section` — a data migration, not a rules edit.
 
 Every question has a comment thread, under its Approve row (`components/CommentThread.tsx`), for
 critiques to address and for a reviewer to say why they will not approve. **Anyone signed in can comment,
-resolve and reopen; only a comment's author can delete it.** Open comments list first, oldest first;
+resolve and reopen; only a comment's author can delete it** — except that **only the section reviewer can
+reopen the LLM judge's comment** (`judgeReopenDisabledReason` in `SectionGroup`, the same gate as
+approving). **On an approved question, posting a comment or reopening the judge's withdraws the
+approval**, so it goes back to Ready (or Unanswered) — an open comment is what approving waits on, and an
+approval standing over one would say "signed off" and "has an issue" at once. Both ask first, in a modal
+like Withdraw approval's (`pendingCommentAction` in `QuestionCard`), and the approval is withdrawn only
+once the action has gone through: a refused comment returns to its box and leaves the approval standing.
+Reopening anybody else's comment withdraws nothing and asks nothing. Open comments list first, oldest first;
 resolved ones drop to the bottom, fade, and say who resolved them. **Only the content fades, never the
 buttons**: fading the whole box made Reopen look disabled, so it keeps the high-contrast outline with a
 `p-icon--restart`, only lightly faded (0.8), and goes to full strength on hover. A card with open comments carries a
@@ -443,9 +452,9 @@ sessions/<id>/comments/<encodeKey(item.id)>/<pushId> = {
 - **Author details are denormalized** onto each comment, so it still names whoever wrote it after they
   leave the team bank. `revertAssignmentsForMember` does not touch comments.
 - **Open comments block approving.** `QuestionCard`'s `approveBlockedReason` adds them after the
-  section's own reviewer gate, so the reviewer sees "Resolve the open comment to approve." Only
-  *approving* waits: an answer already approved when a comment arrives stays approved, and Withdraw is not
-  gated. Otherwise comments are independent of approval and of the editor lock.
+  section's own reviewer gate, so the reviewer sees "Resolve the open comment to approve." A new
+  comment, or a reopened judge comment, on an approved answer withdraws the approval after confirming
+  (above). Withdraw is not gated. Otherwise comments are independent of approval and of the editor lock.
   Like the other gates, author-only delete is a UI restriction; RTDB rules do not enforce it.
 - `p-icon--comments` and `p-icon--lock-locked` are not in Vanilla's core set; `globals.scss` opts each in through its mixin, with the
   same `.is-dark` restatement as `p-icon--switcher-dashboard`.
@@ -464,14 +473,17 @@ untouched. All of it is in `lib/judge.ts`.
   the unanswered protocol. A file with no judge data parses exactly as before. **The verdict is stored
   without `undefined` keys** — the doc goes to RTDB as-is, and RTDB refuses them.
 - **Row references are translated.** The consistency pass names other answers by spreadsheet row
-  ("conflicts with row 14", row N = result index N−2); `translateRowRefs` rewrites them to question ids.
+  ("conflicts with row 14", row N = result index N−2); `translateRowRefs` rewrites them to question ids
+  across the *whole* comment, because the finding quoted after rag-snap's label is model prose ("Rows 2
+  and 3 disagree", "rows 4-6"). A reference is rewritten whole or not at all — a leftover row number
+  reads as a question id.
 - **The rating is derived, not stored**: `judgeRatingFor` mirrors rag-snap's `RatingFor` — 5 green (good),
   3–4 yellow (check or edit), 1–2 red (fix or answer).
 - **The verdict becomes a comment**, seeded by `ensureSession` in the transaction that creates the room,
   at `comments/<encodeKey(item.id)>/judge` (`JUDGE_COMMENT_ID`) — a fixed id, so it can only land once.
   A room that already exists is never touched, so **a project opened before this build never gets
   judge comments**. Author is `JUDGE_AUTHOR_ID` (`llm-judge`), which no `TeamMember.id` can equal, so
-  nobody can delete it; resolving is the way to clear it. A 5/5 still gets a "high confidence" comment.
+  nobody can delete it; resolving is the way to clear it, and only the section reviewer can reopen it. A 5/5 still gets a "high confidence" comment.
   Like any open comment it **blocks approval** until resolved.
 - **The badge is a priority, and it follows the comment, not the verdict.** `QuestionCard` shows
   `Priority: High | Medium | Low` — the inverse of confidence (`judgePriorityFor`: 1–2 High, 3–4 Medium,
@@ -825,9 +837,12 @@ has one (`explicitLabel`, *not* `resolveSections`, whose 10-question parts and i
 app's working units). Nothing internal goes in it: no judge, ratings, approvals or comments. Column
 widths and row heights are computed from the content, so new columns are an `ExportColumn` entry, not
 new layout code. Answer markdown becomes Excel rich text. **ExcelJS (~1 MB) is loaded by dynamic import
-inside `buildClientXlsx`** — keep it that way, or it lands in every page load. That makes
-`exportProject` async; `downloaded` still means "handed to the browser", which export-and-remove awaits
-before removing anything. The completed list's re-download and the Projects dropdown's export-and-remove
+inside `buildClientXlsx`** — keep it that way, or it lands in every page load. That makes building the
+workbook async, so **`ExportButton` builds it while the dialog is open (`buildExportXlsx`) and
+`exportProject` stays synchronous**: the download must happen inside the click, or a browser can drop
+it while `downloadBlob` still reports it initiated — and export-and-remove would then remove a project
+whose file never arrived. Do not move the build back behind the click. `RemoveProjectDialog`'s Export-and-remove
+follows the same rule: it fetches the document and overlays when the dialog opens, not on the click. The completed list's re-download and the Projects dropdown's export-and-remove
 stay CSV.
 
 `downloadCsv` returns whether the download was *initiated* — a browser gives no completion callback —
@@ -1026,7 +1041,8 @@ browser likes, with the platform scrollbar — none of which the page can style.
   stylesheet, so it draws exactly as a Vanilla select (and picks up any context rule written for one);
   give it a **fixed width**, because a button sizes to the chosen option, not the longest. Groups replace
   `<optgroup>`; `selectedLabel` lets the closed box say more than the option. Keyboard: arrows,
-  Home/End, Enter/Space, Escape, Tab, type-ahead. Do not wrap it in a `<label>` — a label forwards clicks
+  Home/End, Enter/Space, Escape, Tab, type-ahead. A value that matches no option shows `placeholder`, else the first
+  option's label, as a native select did — never a blank box. Do not wrap it in a `<label>` — a label forwards clicks
   on the options to the trigger and reopens it; use a `<div>` and `ariaLabel`.
 - **Every dropdown list takes `@include dropdown-list;`** (top of `globals.scss`): capped at
   `$dropdown-max-height` (20rem), the `app-scrollbar` thumb, `scrollbar-gutter: stable` so the bar fills a

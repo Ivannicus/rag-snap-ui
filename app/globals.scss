@@ -317,9 +317,8 @@ $dropdown-max-height: 20rem;
 // name the dropdown grew to its cap and "Clear filters" no longer fitted on the line. Fixed, the row is
 // the same in every project; a long name is clipped in the closed box and shown in full in the list.
 //
-// Firm length, both ways: options longer than `MAX_OPTION_CHARS` are cut with "…" in `FilterBar`, which
-// is what keeps the open list no wider than this box, and the closed box ellipses whatever it shows
-// should a label still overrun it.
+// Firm length, both ways: the shared `Dropdown` draws its list as wide as this box and ends a long label
+// with "…" in CSS (full text on hover), and the closed box ellipses whatever it shows the same way.
 .filter-bar__select {
   // 16rem: the widest group heading, "Filter by LLM attention priority", fits whole at the heading size.
   width: 16rem;
@@ -1871,9 +1870,15 @@ $presence-colour: vanilla-framework.$color-brand;
     opacity: 0.8;
     transition: opacity 150ms ease;
 
-    &:hover,
+    &:not(:disabled):hover,
     &:focus-visible {
       opacity: 1;
+    }
+
+    // The judge's comment can be reopened only by the section reviewer. This rule outranks Vanilla's
+    // own disabled opacity, so it is restated, or a refused Reopen would look almost live.
+    &:disabled {
+      opacity: 0.33; // Vanilla's $disabled-element-opacity
     }
   }
 }

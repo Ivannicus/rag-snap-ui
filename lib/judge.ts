@@ -117,16 +117,47 @@ export function normalizeJudgment(raw: unknown): JudgeVerdict | null {
 }
 
 /**
- * rag-snap's consistency pass names other answers by spreadsheet row ("conflicts with row 14",
- * "rows 14, 22"), where row N is the result at index N-2. Reviewers here work by question id, so
- * rewrite each reference to the id of that result. A reference to a row outside the file is left as
- * written rather than guessed at.
+ * rag-snap's consistency pass names other answers by spreadsheet row, where row N is the result at index
+ * N-2. Reviewers here work by question id, so every reference is rewritten to the id of that result.
+ *
+ * Two writers produce these. rag-snap's own label is always "conflicts with row 14" or "rows 14, 22"
+ * (comma-separated, sorted). But the finding it quotes after the dash is the model's prose, which says
+ * things like "Rows 2 and 3 disagree" or "rows 4-6", so the whole comment is translated, not just the
+ * label, and lists may be joined by commas, "and" or ", and", with numeric ranges. A number left behind
+ * would read as a question id and send the reviewer to the wrong question, so a reference is rewritten
+ * whole or not at all: if any row in it falls outside the file it is left exactly as written.
+ *
+ * Each number is replaced in place, so the separators stay as the judge wrote them. A range becomes the
+ * list of ids it covers, because ids need not be consecutive. A range wider than `MAX_RANGE` is left
+ * alone rather than turned into a wall of ids.
  */
+const ROW_TOKEN = String.raw`\d+(?:\s*[-–]\s*\d+)?`;
+const ROW_SEPARATOR = String.raw`(?:\s*,\s*(?:and\s+)?|\s+and\s+)`;
+const ROW_REF = new RegExp(String.raw`\b([Rr]ows?)\s+(${ROW_TOKEN}(?:${ROW_SEPARATOR}${ROW_TOKEN})*)\b`, 'g');
+const MAX_RANGE = 20;
+
 export function translateRowRefs(comment: string, idAtIndex: (index: number) => string | undefined): string {
-  return comment.replace(/conflicts with (rows?) (\d+(?:, \d+)*)/g, (whole, _word: string, list: string) => {
-    const ids = list.split(', ').map((n) => idAtIndex(Number(n) - 2));
-    if (ids.some((id) => id === undefined)) return whole;
-    return `conflicts with ${ids.length === 1 ? 'question' : 'questions'} ${ids.join(', ')}`;
+  return comment.replace(ROW_REF, (whole, word: string, list: string) => {
+    let count = 0;
+    let failed = false;
+    const translated = list.replace(new RegExp(ROW_TOKEN, 'g'), (token) => {
+      const [from, to = from] = token.split(/\s*[-–]\s*/).map(Number);
+      if (to < from || to - from >= MAX_RANGE) {
+        failed = true;
+        return token;
+      }
+      const ids: string[] = [];
+      for (let row = from; row <= to; row++) {
+        const id = idAtIndex(row - 2);
+        if (id === undefined) failed = true;
+        else ids.push(id);
+      }
+      count += ids.length;
+      return ids.join(', ');
+    });
+    if (failed) return whole;
+    const noun = count === 1 ? 'question' : 'questions';
+    return `${word[0] === 'R' ? noun[0].toUpperCase() + noun.slice(1) : noun} ${translated}`;
   });
 }
 

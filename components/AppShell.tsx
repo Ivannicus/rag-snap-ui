@@ -984,6 +984,8 @@ export default function AppShell({
     [docId, myPresence, showError]
   );
 
+  // Who may reopen the LLM judge's comment (the section reviewer only) is decided in `SectionGroup`;
+  // the approval it withdraws on an approved question is withdrawn by `QuestionCard`, after asking.
   const handleSetCommentResolved = useCallback(
     (id: string, commentId: string, resolved: boolean) => {
       if (resolved && !myPresence) return;
