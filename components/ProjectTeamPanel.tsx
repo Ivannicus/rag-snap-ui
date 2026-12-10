@@ -102,7 +102,7 @@ export default function ProjectTeamPanel({
         <div className="p-card header-manage-users__panel">
           <p className="u-text--muted p-text--small project-team__heading">On this project</p>
           {assignedMembers.length > 0 ? (
-            <ul className="p-list--divided u-no-margin--bottom">
+            <ul className="p-list--divided u-no-margin--bottom project-team__list">
               {assignedMembers.map((m) => (
                 <li key={m.id} className="p-list__item filter-bar__member">
                   <span className="filter-bar__member-info">
@@ -130,7 +130,7 @@ export default function ProjectTeamPanel({
           {teamMembers.length === 0 ? (
             <p className="u-text--muted p-text--small u-no-margin--bottom">No team members yet.</p>
           ) : addableMembers.length > 0 ? (
-            <ul className="p-list--divided u-no-margin--bottom">
+            <ul className="p-list--divided u-no-margin--bottom project-team__list">
               {addableMembers.map((m) => (
                 <li key={m.id} className="p-list__item filter-bar__member">
                   <span className="filter-bar__member-info">

@@ -7,6 +7,7 @@ import AnswerEditor from "./AnswerEditor";
 import CommentThread from "./CommentThread";
 import { isUnanswered, questionState } from "@/lib/utils";
 import { thisTabId, type PresenceEditor, type PresenceUser } from "@/lib/presence";
+import { JUDGE_PRIORITY_LABEL, judgeRatingFor, judgeRatingLabel, openJudgePriority } from "@/lib/judge";
 import type { QAItem, QuestionComment } from "@/lib/types";
 
 /** Which of the two answers the card's single box is showing. */
@@ -33,6 +34,8 @@ interface Props {
    * section's reviewer; shown in place of the usual hint beside the button.
    */
   approveDisabledReason?: string;
+  /** Why this user may not reopen the LLM judge's comment (the section reviewer's alone), or undefined. */
+  judgeReopenDisabledReason?: string;
   onApprove: (id: string) => void;
   onUnapprove: (id: string) => void;
   /** Expansion is owned by AppShell, so it outlives this card's mount and is remembered per doc. */
@@ -62,6 +65,8 @@ interface Props {
   onClaimEditing: (id: string) => Promise<(() => void) | null>;
   /** Hold the lock for as long as the editor is open; the returned teardown releases it. */
   onPublishEditing: (id: string) => () => void;
+  /** Shown only because it matched the filter earlier: badged, and gone on the next filter change or Refresh. */
+  noLongerMatches?: boolean;
 }
 
 /** Highlight search term occurrences in text */
@@ -296,6 +301,7 @@ export default function QuestionCard({
   contextUrl,
   approved,
   approveDisabledReason,
+  judgeReopenDisabledReason,
   onApprove,
   onUnapprove,
   open,
@@ -303,6 +309,7 @@ export default function QuestionCard({
   editors,
   myPresence,
   comments,
+  noLongerMatches = false,
   onAddComment,
   onSetCommentResolved,
   onDeleteComment,
@@ -321,6 +328,21 @@ export default function QuestionCard({
   const [answerMode, setAnswerMode] = useState<AnswerMode>("edited");
   const [revertRequested, setRevertRequested] = useState(false);
   const [confirmingWithdraw, setConfirmingWithdraw] = useState(false);
+  /**
+   * A comment action waiting on "are you sure": posting a comment, or reopening the LLM judge's, on an
+   * approved question. Either one is a fresh objection to an answer somebody signed off on, so it
+   * withdraws the approval, and an open comment is what approving waits on anyway: leaving the approval
+   * standing would say "signed off" and "has an issue" at once. Confirmed first because, like Withdraw
+   * approval, it undoes a sign-off that only the section's reviewer can put back.
+   */
+  const [pendingCommentAction, setPendingCommentAction] = useState<{
+    kind: "add" | "reopen-judge";
+    proceed: () => Promise<void> | void;
+  } | null>(null);
+  // Somebody else withdrew the approval while this was asking: there is nothing left to warn about, and
+  // the question is no longer one whose comments withdraw anything. Dropped during render, like the
+  // editor reset on approval below; a draft comment stays in its box to be posted normally.
+  if (pendingCommentAction && !approved) setPendingCommentAction(null);
 
   const unanswered = isUnanswered(item.answer);
   const hasEdit = editedAnswer !== undefined;
@@ -367,6 +389,24 @@ export default function QuestionCard({
 
   const busy = editors !== undefined && editors.length > 0;
   const openComments = comments?.filter((c) => !c.resolved).length ?? 0;
+
+  /**
+   * The LLM judge's priority badge. Tied to the judge's own comment rather than to the verdict alone
+   * (`openJudgePriority`, which the toolbar's priority filter reads too): it shows while that comment is
+   * open, goes when somebody resolves it and comes back on a reopen. A verdict the judge could not give
+   * is High. The 1–5 score stays in the judge's comment and the badge's tooltip. Entirely separate from
+   * the reviewer's star rating.
+   */
+  const judgeConfidence = item.judgment?.confidence;
+  const judgePriority = openJudgePriority(item, comments);
+  const judgePriorityTitle =
+    judgePriority === null
+      ? ""
+      : `LLM attention priority: ${JUDGE_PRIORITY_LABEL[judgePriority]}. ${
+          judgeConfidence === undefined
+            ? "The judge could not score this answer, so check it by hand."
+            : `LLM judge: ${judgeConfidence}/5. ${judgeRatingLabel(judgeRatingFor(judgeConfidence))}.`
+        } Resolve the judge's comment to clear this.`;
 
   /**
    * Why Approve is disabled, if it is. The section's reason first — not the reviewer, or no reviewer —
@@ -535,11 +575,12 @@ export default function QuestionCard({
     <>
     <div
       // Hue comes from `questionState`, the one definition of a question's state, so a card's colour
-      // and the band it counts towards on the dashboard cannot disagree. `--edited` is additive rather
-      // than a fourth state: an edit is a fact about a `ready` answer, not a replacement for it.
-      className={`p-card question-card question-card--${state}${
-        state === "ready" && hasEdit ? " question-card--edited" : ""
-      }${outlined ? " question-card--busy" : ""}`}
+      // and the band it counts towards on the dashboard cannot disagree. An edit does not change the hue:
+      // an edited answer is an answer, so it is `ready` and blue like any other, and the Edited badge in
+      // the header is the only thing that marks it. (It used to add an amber `--edited` card on top.)
+      className={`p-card question-card question-card--${state}${outlined ? " question-card--busy" : ""}${
+        noLongerMatches ? " question-card--stale" : ""
+      }`}
     >
       {/* Question row — clickable to expand. Two rows inside, not one: the meta row holds the id, the
           status badges and the chevron, and the question text has the full width of the card beneath
@@ -561,6 +602,16 @@ export default function QuestionCard({
 
           {/* Status badges, as one group so they stay together against the right edge. */}
           <span className="question-card__badges">
+            {/* Temporary: this card stopped matching the filter while it was on screen, and is kept so it
+                does not vanish under the reader. First, since it explains why the card is here at all. */}
+            {noLongerMatches && (
+              <span
+                className="section-header__block question-card__stale-badge"
+                title="This question no longer matches the filter. It stays until you change the filter or click Refresh."
+              >
+                No longer matches filter
+              </span>
+            )}
             {/* Open comments: something on this question is waiting to be addressed. First, since it is
                 the one badge asking somebody to act. Gone once every comment is resolved — a resolved
                 thread is history, not a to-do. */}
@@ -570,6 +621,33 @@ export default function QuestionCard({
                 title={`${openComments} unresolved ${openComments === 1 ? "comment" : "comments"}`}
               >
                 <i className="p-icon--comments" aria-hidden></i> {openComments} Unresolved
+              </span>
+            )}
+
+            {/* LLM attention priority, from the judge's verdict: High (1–2, or no score), Medium (3–4), Low
+                (5). Gone once the judge's comment is resolved. */}
+            {judgePriority && (
+              <span
+                className={`section-header__block priority-badge priority-badge--${judgePriority}`}
+                title={judgePriorityTitle}
+              >
+                {/* Signal bars, one to three filled, so the badge reads as a priority rather than as
+                    a status — red, amber and green already mean Unanswered, Edited and Approved here. */}
+                <svg width="12" height="12" viewBox="0 0 12 12" className="priority-badge__bars" aria-hidden>
+                  {[0, 1, 2].map((i) => (
+                    <rect
+                      key={i}
+                      x={i * 4.5}
+                      y={8 - i * 4}
+                      width="3"
+                      height={4 + i * 4}
+                      className={
+                        i < { low: 1, medium: 2, high: 3 }[judgePriority] ? "is-on" : undefined
+                      }
+                    />
+                  ))}
+                </svg>
+                Priority: {JUDGE_PRIORITY_LABEL[judgePriority]}
               </span>
             )}
 
@@ -712,7 +790,7 @@ export default function QuestionCard({
                     : ""
                 }`}
               >
-                {renderAnswer(item.answer, searchTerm)}
+                <div className="question-card__answer-scroll">{renderAnswer(item.answer, searchTerm)}</div>
                 {busy && <PresenceBadges editors={editors} meId={myPresence?.memberId} corner="left" />}
                 <div className="question-card__answer-actions">
                   <CopyButton text={item.answer} />
@@ -721,7 +799,7 @@ export default function QuestionCard({
               </div>
             ) : (
               <div className="question-card__answer question-card__answer--edited">
-                {renderAnswer(editedAnswer!, searchTerm)}
+                <div className="question-card__answer-scroll">{renderAnswer(editedAnswer!, searchTerm)}</div>
                 {busy && <PresenceBadges editors={editors} meId={myPresence?.memberId} corner="left" />}
                 {/* Copy survives approval; the two writers do not — an approved answer is frozen
                     until the approval is withdrawn. */}
@@ -753,18 +831,18 @@ export default function QuestionCard({
               the answer box. */}
           {editing ? null : approved ? (
             /* Frozen. The way back is the Withdraw approval button just below. */
-            <p className="u-text--muted p-text--small u-no-margin--bottom">
+            <p className="question-card__lock-note u-text--muted p-text--small u-no-margin--bottom">
               <i className="p-icon--lock-locked" aria-hidden></i> Approved answers can&rsquo;t be
               edited. Withdraw the approval below to change this one.
             </p>
           ) : lockReason ? (
             /* Someone else has the editor open. Ahead of the read-only note below: whichever side of
                the toggle is showing, this is the reason there is nothing to click right now. */
-            <p className="u-text--muted p-text--small u-no-margin--bottom">
+            <p className="question-card__lock-note u-text--muted p-text--small u-no-margin--bottom">
               <i className="p-icon--lock-locked" aria-hidden></i> {lockReason}
             </p>
           ) : viewingOriginal ? (
-            <p className="u-text--muted p-text--small u-no-margin--bottom">
+            <p className="question-card__lock-note u-text--muted p-text--small u-no-margin--bottom">
               <i className="p-icon--lock-locked" aria-hidden></i> The AI&rsquo;s answer is read-only.
               Switch to Edited Answer to make changes.
             </p>
@@ -864,6 +942,9 @@ export default function QuestionCard({
               questionId={item.id}
               comments={comments}
               myMemberId={myPresence?.memberId}
+              approved={approved}
+              judgeReopenDisabledReason={judgeReopenDisabledReason}
+              onConfirmWithdraw={(kind, proceed) => setPendingCommentAction({ kind, proceed })}
               onAdd={(text) => onAddComment(item.id, text)}
               onSetResolved={(commentId, resolved) => onSetCommentResolved(item.id, commentId, resolved)}
               onDelete={(commentId) => onDeleteComment(item.id, commentId)}
@@ -914,6 +995,54 @@ export default function QuestionCard({
               }}
             >
               Withdraw approval
+            </button>
+          </footer>
+        </div>
+      </div>
+    )}
+
+    {/* Withdraws only once the action has gone through: a refused comment comes back to its box and
+        leaves the approval where it was. */}
+    {pendingCommentAction && (
+      <div className="p-modal" role="dialog" aria-modal="true" aria-labelledby="comment-withdraw-title">
+        <div className="p-modal__dialog">
+          <header className="p-modal__header">
+            <h2 className="p-modal__title" id="comment-withdraw-title">
+              {pendingCommentAction.kind === "add"
+                ? "Comment on an approved answer?"
+                : "Reopen the LLM judge\u2019s comment?"}
+            </h2>
+          </header>
+          {/* `{" "}` for the same reason as the withdraw dialog above. */}
+          <p>
+            Question {item.id}{" "}
+            is approved. {pendingCommentAction.kind === "add" ? "Posting this comment" : "Reopening it"}{" "}
+            withdraws the approval, so the question goes back to needing review. The section&rsquo;s
+            reviewer will need to resolve the comment and approve it again.
+          </p>
+          <footer className="p-modal__footer">
+            <button
+              className="p-button--base u-no-margin--bottom"
+              onClick={() => setPendingCommentAction(null)}
+            >
+              Cancel
+            </button>
+            <button
+              className="p-button--negative u-no-margin--bottom"
+              onClick={() => {
+                const { proceed } = pendingCommentAction;
+                setPendingCommentAction(null);
+                Promise.resolve()
+                  .then(proceed)
+                  .then(
+                    () => onUnapprove(item.id),
+                    () => {}
+                  );
+              }}
+            >
+              {pendingCommentAction.kind === "add"
+                ? "Post and withdraw approval"
+                : "Reopen and withdraw approval"}
             </button>
           </footer>
         </div>

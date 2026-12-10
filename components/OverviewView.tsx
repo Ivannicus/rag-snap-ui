@@ -8,6 +8,7 @@ import CompletedProjectsList from "./CompletedProjectsList";
 import MyAssignments from "./MyAssignments";
 import TeamMemberMultiSelect from "./TeamMemberMultiSelect";
 import ModeToggle from "./ModeToggle";
+import Dropdown, { type DropdownOption } from "./Dropdown";
 import ManageUsersPanel from "./ManageUsersPanel";
 import type { ModeToggleOption } from "./ModeToggle";
 import { listProjectMetas, setDueDate } from "@/lib/savedFiles";
@@ -34,6 +35,20 @@ import type {
 
 type SortKey = "dueDate" | "progress" | "filename" | "uploadedAt";
 type StatusFilter = "all" | "in-progress" | "complete" | "overdue";
+
+const SORT_OPTIONS: readonly DropdownOption<SortKey>[] = [
+  { value: "dueDate", label: "Due date" },
+  { value: "progress", label: "Least complete first" },
+  { value: "filename", label: "Name" },
+  { value: "uploadedAt", label: "Recently uploaded" },
+];
+
+const STATUS_FILTER_OPTIONS: readonly DropdownOption<StatusFilter>[] = [
+  { value: "all", label: "All" },
+  { value: "in-progress", label: "In progress" },
+  { value: "complete", label: "Fully approved" },
+  { value: "overdue", label: "Overdue" },
+];
 type Tab = "projects" | "mine";
 /** Cards show a project's full detail; the list trades that for rows that compare down a column. */
 type ViewMode = "cards" | "list";
@@ -505,49 +520,44 @@ export default function OverviewView({
       ) : (
         <>
           <div className="overview__controls">
-            <label className="overview__control">
+            {/* Divs, not labels: a label around a dropdown forwards every click inside it —
+                including a click on one of its options — to the trigger, reopening the list. */}
+            <div className="overview__control">
               <span className="u-text--muted p-text--small">Sort by</span>
-              <select
+              <Dropdown
+                ariaLabel="Sort by"
                 value={sortKey}
-                onChange={(e) => setSortKey(e.target.value as SortKey)}
-                className="u-no-margin--bottom"
-              >
-                <option value="dueDate">Due date</option>
-                <option value="progress">Least complete first</option>
-                <option value="filename">Name</option>
-                <option value="uploadedAt">Recently uploaded</option>
-              </select>
-            </label>
+                onChange={setSortKey}
+                groups={[{ options: SORT_OPTIONS }]}
+              />
+            </div>
 
-            <label className="overview__control">
+            <div className="overview__control">
               <span className="u-text--muted p-text--small">Owner</span>
-              <select
+              <Dropdown
+                ariaLabel="Owner"
                 value={effectiveOwnerFilter}
-                onChange={(e) => setOwnerFilter(e.target.value)}
-                className="u-no-margin--bottom"
-              >
-                <option value="">Anyone</option>
-                {ownerOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={setOwnerFilter}
+                groups={[
+                  {
+                    options: [
+                      { value: "", label: "Anyone" },
+                      ...ownerOptions.map((m) => ({ value: m.id, label: m.name })),
+                    ],
+                  },
+                ]}
+              />
+            </div>
 
-            <label className="overview__control">
+            <div className="overview__control">
               <span className="u-text--muted p-text--small">Status</span>
-              <select
+              <Dropdown
+                ariaLabel="Status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-                className="u-no-margin--bottom"
-              >
-                <option value="all">All</option>
-                <option value="in-progress">In progress</option>
-                <option value="complete">Fully approved</option>
-                <option value="overdue">Overdue</option>
-              </select>
-            </label>
+                onChange={setStatusFilter}
+                groups={[{ options: STATUS_FILTER_OPTIONS }]}
+              />
+            </div>
 
             {/* The count sits in the slot the "View" label used to hold: it says what is being shown,
                 directly over the control that decides how, so the label was saying nothing the two

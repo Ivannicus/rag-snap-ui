@@ -4,7 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 
 /**
- * The answer editor: a textarea that grows to fit its text, under a small formatting toolbar.
+ * The answer editor: a textarea that grows to fit its text (up to `MAX_LINES`, then scrolls), under a
+ * small formatting toolbar.
  *
  * Formatting is stored as plain markdown in the answer itself — `**bold**`, `*italic*`, `- ` bullets,
  * `1. ` numbered items — which is what `renderAnswer` in `QuestionCard` draws and what the CSV export
@@ -23,6 +24,9 @@ type InlineFormat = { open: string; close: string; label: string; shortcut: stri
 const BOLD: InlineFormat = { open: "**", close: "**", label: "Bold", shortcut: "b" };
 const ITALIC: InlineFormat = { open: "*", close: "*", label: "Italic", shortcut: "i" };
 const UNDERLINE: InlineFormat = { open: "<u>", close: "</u>", label: "Underline", shortcut: "u" };
+
+/** The edit box grows to fit its text up to this many lines, then scrolls. */
+const MAX_LINES = 10;
 
 const BULLET_PREFIX = /^[-*]\s+/;
 const NUMBER_PREFIX = /^\d+[.)]\s+/;
@@ -92,7 +96,17 @@ export default function AnswerEditor({ value, onChange }: Props) {
     if (!el) return;
     const scrollY = window.scrollY;
     el.style.height = "auto";
-    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+    const frame = el.offsetHeight - el.clientHeight; // the borders, inside `height` (border-box)
+    const content = el.scrollHeight + frame;
+    // Grows with its text up to MAX_LINES, then scrolls. Measured in script rather than with a CSS `lh`
+    // max-height, which Safari before 16.4 does not support. `scrollHeight` includes the padding, so the
+    // cap adds it too: ten lines of text, plus the same padding and borders the content height carries.
+    const cs = window.getComputedStyle(el);
+    const lineHeight = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
+    const padding = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    const max = Math.ceil(lineHeight * MAX_LINES + padding + frame);
+    el.style.height = `${Math.min(content, max)}px`;
+    el.style.overflowY = content > max ? "auto" : "hidden";
     if (window.scrollY !== scrollY) window.scrollTo({ top: scrollY });
   }, []);
 

@@ -1,10 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { removeSavedFile, getSavedFile } from "@/lib/savedFiles";
 import { getSessionOverlays } from "@/lib/session";
 import { exportProject } from "@/lib/export";
 import type { SavedFileMeta } from "@/lib/types";
+
+type SavedFile = NonNullable<Awaited<ReturnType<typeof getSavedFile>>>;
+type Overlays = Awaited<ReturnType<typeof getSessionOverlays>>;
+
+/**
+ * What Export-and-remove needs, fetched when the dialog opens. `missing` is a document that could not be
+ * found; `failed` a fetch that was refused or errored.
+ */
+type Prefetch =
+  | { state: "loading" }
+  | { state: "ready"; saved: SavedFile; overlays: Overlays }
+  | { state: "missing" }
+  | { state: "failed" };
 
 /** `3 Sep 2026, 14:20` — enough to tell two exports of the same project apart. */
 function formatExportedAt(ms: number): string {
@@ -41,9 +54,39 @@ export default function RemoveProjectDialog({
   onExported,
   onError,
 }: Props) {
-  // Set while "Export and remove" is fetching the document and overlays it needs to build the CSV, so
-  // the dialog can say so and refuse a second click.
+  // Set while "Export and remove" is removing, so the dialog can say so and refuse a second click.
   const [exportingBeforeRemove, setExportingBeforeRemove] = useState(false);
+
+  /**
+   * The document and the room's overlays, fetched as soon as the dialog opens rather than on the click.
+   *
+   * The row carries metadata only, so both have to be read before a CSV can be built. Reading them on the
+   * click put two network round trips between the click and the download, and a download started that
+   * long after the click may no longer count as one the user asked for: the browser can drop it while
+   * `downloadCsv` still reports it initiated, and the project would then be removed with no file
+   * anywhere. Fetched up front, the click builds the CSV and hands it over at once, as the header's
+   * Export does with its prebuilt Excel file.
+   *
+   * The overlays are as of when the dialog opened. That is a moment ago, on a confirmation dialog for a
+   * project nobody has open from here, and it is what the click-time read got too, give or take a second.
+   */
+  const [prefetch, setPrefetch] = useState<Prefetch>({ state: "loading" });
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([getSavedFile(file.id), getSessionOverlays(file.id)]).then(
+      ([saved, overlays]) => {
+        if (cancelled) return;
+        setPrefetch(saved ? { state: "ready", saved, overlays } : { state: "missing" });
+      },
+      () => {
+        if (!cancelled) setPrefetch({ state: "failed" });
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [file.id]);
+  const preparing = prefetch.state === "loading";
 
   /**
    * Download this project's CSV, then remove it — the same sequence, in the same order, as the
@@ -51,11 +94,7 @@ export default function RemoveProjectDialog({
    *
    * The export runs through the shared `exportProject`, so a project taken out of the list from here
    * is archived and stamped exactly as one exported from inside the document, and re-downloads from
-   * the completed list byte for byte.
-   *
-   * Two things have to be fetched first, because the row carries metadata only: the document, and
-   * the room's overlays, which hold the edits and ratings that make the CSV worth keeping. They run
-   * together — neither depends on the other.
+   * the completed list byte for byte. Nothing awaits before the download — see `prefetch`.
    *
    * Nothing is removed unless the download actually started. That is the whole point of the pairing:
    * `downloadCsv` reports only that the browser was handed the file, which is the strongest signal
@@ -63,26 +102,30 @@ export default function RemoveProjectDialog({
    */
   async function exportAndRemoveFile() {
     const target = file;
+    if (prefetch.state !== "ready") {
+      onClose();
+      onError(`"${target.filename}" could not be read, so nothing was exported or removed.`);
+      return;
+    }
+    const { saved, overlays } = prefetch;
     setExportingBeforeRemove(true);
     try {
-      const [saved, overlays] = await Promise.all([
-        getSavedFile(target.id),
-        getSessionOverlays(target.id),
-      ]);
-      if (!saved) {
-        onClose();
-        onError(`"${target.filename}" could not be read, so nothing was exported or removed.`);
-        return;
+      // CSV here, as before: this is the bookkeeping copy taken on the way out, not a client deliverable.
+      let result;
+      try {
+        result = exportProject({
+          format: "csv",
+          data: saved.data,
+          editedAnswers: overlays.editedAnswers,
+          ratings: overlays.ratings,
+          contextUrls: overlays.contextUrls,
+          sourceFilename: saved.filename,
+          docId: saved.id,
+        });
+      } catch {
+        result = { downloaded: false, archived: null };
       }
-
-      const { downloaded, archived } = exportProject({
-        data: saved.data,
-        editedAnswers: overlays.editedAnswers,
-        ratings: overlays.ratings,
-        contextUrls: overlays.contextUrls,
-        sourceFilename: saved.filename,
-        docId: saved.id,
-      });
+      const { downloaded, archived } = result;
 
       if (!downloaded) {
         onClose();
@@ -173,12 +216,17 @@ export default function RemoveProjectDialog({
           <button
             className="p-button--positive u-no-margin--bottom"
             onClick={exportAndRemoveFile}
-            disabled={exportingBeforeRemove}
+            disabled={exportingBeforeRemove || preparing}
           >
-            {exportingBeforeRemove ? (
+            {preparing ? (
               <>
                 <i className="p-icon--spinner u-animation--spin is-light" aria-hidden></i>{" "}
-                Exporting…
+                Preparing…
+              </>
+            ) : exportingBeforeRemove ? (
+              <>
+                <i className="p-icon--spinner u-animation--spin is-light" aria-hidden></i>{" "}
+                Removing…
               </>
             ) : (
               <>

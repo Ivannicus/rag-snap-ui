@@ -1,5 +1,7 @@
 "use client";
 
+import Dropdown from "./Dropdown";
+
 interface Props {
   query: string;
   onQueryChange: (query: string) => void;
@@ -26,18 +28,20 @@ export default function RfpSearchBar({
           className="u-no-margin--bottom"
         />
       </div>
-      <select
+      <Dropdown
+        ariaLabel="RFP date"
         value={dateFilter}
-        onChange={(e) => onDateFilterChange(e.target.value)}
-        className="u-no-margin--bottom rfp-search-bar__date"
-      >
-        <option value="">All dates</option>
-        {availableDates.map((d) => (
-          <option key={d} value={d}>
-            {d}
-          </option>
-        ))}
-      </select>
+        onChange={onDateFilterChange}
+        className="rfp-search-bar__date"
+        groups={[
+          {
+            options: [
+              { value: "", label: "All dates" },
+              ...availableDates.map((d) => ({ value: d, label: d })),
+            ],
+          },
+        ]}
+      />
     </div>
   );
 }

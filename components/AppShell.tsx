@@ -68,8 +68,15 @@ import type {
   SessionState,
   TeamMember,
   PersonFilterOption,
+  PriorityFilterOption,
   QuestionComment,
 } from "@/lib/types";
+import {
+  JUDGE_PRIORITIES,
+  JUDGE_PRIORITY_LABEL,
+  openJudgePriority,
+  type JudgePriority,
+} from "@/lib/judge";
 
 const DEFAULT_FILTERS: Filters = { status: "all", section: "", search: "" };
 
@@ -95,6 +102,18 @@ function parsePersonFilter(
     }
   }
   return null;
+}
+
+/**
+ * Read `filters.section` as an LLM attention priority filter ("priority:high" etc.), or null.
+ *
+ * Shares the one dropdown value with sections and people, so — as with `parsePersonFilter` — a real
+ * section key always wins the name it has.
+ */
+function parsePriorityFilter(section: string, sectionKeys: Set<string>): JudgePriority | null {
+  if (sectionKeys.has(section) || !section.startsWith("priority:")) return null;
+  const level = section.slice("priority:".length);
+  return (JUDGE_PRIORITIES as readonly string[]).includes(level) ? (level as JudgePriority) : null;
 }
 
 /**
@@ -965,6 +984,8 @@ export default function AppShell({
     [docId, myPresence, showError]
   );
 
+  // Who may reopen the LLM judge's comment (the section reviewer only) is decided in `SectionGroup`;
+  // the approval it withdraws on an approved question is withdrawn by `QuestionCard`, after asking.
   const handleSetCommentResolved = useCallback(
     (id: string, commentId: string, resolved: boolean) => {
       if (resolved && !myPresence) return;
@@ -1260,21 +1281,18 @@ export default function AppShell({
       return ids;
     }
 
-    function toOptions(
-      ids: Set<string>,
-      prefix: string,
-      suffix: string
-    ): PersonFilterOption[] {
+    // Just the name: the dropdown's "Filter by assignee" / "Filter by reviewer" group says which role.
+    function toOptions(ids: Set<string>, prefix: string): PersonFilterOption[] {
       return Array.from(ids)
         .map((id) => teamMembers.find((m) => m.id === id))
         .filter((m): m is TeamMember => m !== undefined)
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((m) => ({ value: `${prefix}:${m.id}`, label: `${m.name}'s ${suffix}` }));
+        .map((m) => ({ value: `${prefix}:${m.id}`, label: m.name }));
     }
 
     return [
-      ...toOptions(distinctMemberIds(sectionAssignees), "assignee", "Sections"),
-      ...toOptions(distinctMemberIds(sectionReviewers), "reviewer", "Reviews"),
+      ...toOptions(distinctMemberIds(sectionAssignees), "assignee"),
+      ...toOptions(distinctMemberIds(sectionReviewers), "reviewer"),
     ];
   }, [data, sectionAssignees, sectionReviewers, teamMembers, sectionMap]);
 
@@ -1286,12 +1304,34 @@ export default function AppShell({
    * rather than written back into `filters`: correcting it through an effect meant a render where the
    * list really was empty, and the dropdown had to be told twice what it was already showing.
    */
+  /**
+   * The LLM attention priority options, with how many questions currently stand at each — offered only
+   * for a judged file. Counted with `openJudgePriority`, the same test the card badges and the filter
+   * use, so a resolved judge comment leaves the count as it leaves the list.
+   */
+  const priorityFilterOptions = useMemo((): PriorityFilterOption[] => {
+    if (!data || data.judgeModel === undefined) return [];
+    const counts: Record<JudgePriority, number> = { high: 0, medium: 0, low: 0 };
+    for (const item of data.items) {
+      const p = openJudgePriority(item, comments[item.id]);
+      if (p) counts[p] += 1;
+    }
+    return JUDGE_PRIORITIES.map((level) => ({
+      value: `priority:${level}`,
+      label: `${JUDGE_PRIORITY_LABEL[level]} priority (${counts[level]})`,
+    }));
+  }, [data, comments]);
+
   const effectiveFilters = useMemo((): Filters => {
     const { section } = filters;
+    // A priority filter on a file with no judge data has nothing to select; show it as all sections.
+    if (parsePriorityFilter(section, sectionKeys) !== null) {
+      return priorityFilterOptions.length > 0 ? filters : { ...filters, section: "" };
+    }
     if (parsePersonFilter(section, sectionKeys) === null) return filters;
     if (personFilterOptions.some((opt) => opt.value === section)) return filters;
     return { ...filters, section: "" };
-  }, [filters, personFilterOptions, sectionKeys]);
+  }, [filters, personFilterOptions, priorityFilterOptions, sectionKeys]);
 
   const filteredItems = useMemo((): QAItem[] => {
     if (!data) return [];
@@ -1301,6 +1341,7 @@ export default function AppShell({
     // The person filter selects whole sections, so the matching set is read straight off the
     // section-keyed maps rather than reconstructed from which items a member happened to hold.
     let matchingSections: Set<string> | null = null;
+    const priority = parsePriorityFilter(section, sectionKeys);
     const person = parsePersonFilter(section, sectionKeys);
     if (person) {
       const roleMap =
@@ -1324,7 +1365,9 @@ export default function AppShell({
       );
       if (status === "approved" && state !== "approved") return false;
       if (status === "unanswered" && state !== "unanswered") return false;
-      if (matchingSections) {
+      if (priority) {
+        if (openJudgePriority(item, comments[item.id]) !== priority) return false;
+      } else if (matchingSections) {
         if (!matchingSections.has(sectionKeyOf(sectionMap, item))) return false;
       } else if (section && sectionKeyOf(sectionMap, item) !== section) {
         return false;
@@ -1345,12 +1388,54 @@ export default function AppShell({
     sectionReviewers,
     sectionMap,
     sectionKeys,
+    comments,
   ]);
 
-  const grouped = useMemo(
-    () => groupBySection(filteredItems, sectionMap),
-    [filteredItems, sectionMap]
+  /**
+   * Cards that stopped matching the filter stay on screen until the reader moves on.
+   *
+   * The match is recomputed on every change — approving, resolving the judge's comment, a collaborator
+   * reassigning a section — and dropping a card the moment it stops matching pulled it out from under
+   * whoever was reading it. So every question that has matched under the current filter is kept, and
+   * one that no longer matches is drawn with a "No longer matches filter" badge instead of vanishing.
+   * A card that matches again simply loses the badge.
+   *
+   * The kept set belongs to one filter on one doc (`filterKey`): changing or clearing the filter, opening
+   * another doc, or clicking Refresh (which bumps `filterRefresh`) starts it again from what matches now.
+   * It is adjusted during render rather than in an effect, like `QuestionCard`'s reset on approval, so
+   * there is never a render in which a card has already gone.
+   */
+  const [filterRefresh, setFilterRefresh] = useState(0);
+  const filterKey = JSON.stringify([
+    docId,
+    effectiveFilters.status,
+    effectiveFilters.section,
+    effectiveFilters.search,
+    filterRefresh,
+  ]);
+  const [keptMatches, setKeptMatches] = useState<{ key: string; ids: ReadonlySet<string> }>({
+    key: "",
+    ids: new Set(),
+  });
+  let keptIds = keptMatches.ids;
+  if (keptMatches.key !== filterKey) {
+    keptIds = new Set(filteredItems.map((item) => item.id));
+    setKeptMatches({ key: filterKey, ids: keptIds });
+  } else if (filteredItems.some((item) => !keptIds.has(item.id))) {
+    keptIds = new Set([...keptIds, ...filteredItems.map((item) => item.id)]);
+    setKeptMatches({ key: filterKey, ids: keptIds });
+  }
+
+  const matchingIds = new Set(filteredItems.map((item) => item.id));
+  // Document order, the matching and the kept together, so a stale card stays exactly where it was.
+  const displayedItems = data
+    ? data.items.filter((item) => matchingIds.has(item.id) || keptIds.has(item.id))
+    : [];
+  const staleIds = new Set(
+    displayedItems.filter((item) => !matchingIds.has(item.id)).map((item) => item.id)
   );
+
+  const grouped = groupBySection(displayedItems, sectionMap);
 
   return (
     <div className="app-shell">
@@ -1421,9 +1506,12 @@ export default function AppShell({
                 filters={effectiveFilters}
                 sections={sectionMap.sections}
                 personFilterOptions={personFilterOptions}
+                priorityFilterOptions={priorityFilterOptions}
                 onChange={setFilters}
                 resultCount={filteredItems.length}
                 totalCount={data.items.length}
+                staleCount={staleIds.size}
+                onRefresh={() => setFilterRefresh((n) => n + 1)}
               />
 
               {/* Wide, like the dashboard: a section header needs ~74rem to hold every slot on one line. */}
@@ -1475,6 +1563,7 @@ export default function AppShell({
                         questionEditors={questionEditors}
                         myPresence={myPresence}
                         comments={comments}
+                        staleIds={staleIds}
                         onAddComment={handleAddComment}
                         onSetCommentResolved={handleSetCommentResolved}
                         onDeleteComment={handleDeleteComment}

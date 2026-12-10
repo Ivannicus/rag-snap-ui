@@ -51,10 +51,17 @@ export function csvFilenameFor(sourceFilename: string | null): string {
  * available in a page, and it is what gates the removal step of the export flow.
  */
 export function downloadCsv(csv: string, downloadName: string): boolean {
+  if (!csv) return false;
   try {
-    if (!csv) return false;
+    return downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), downloadName);
+  } catch {
+    return false;
+  }
+}
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+/** Hand any file to the browser as a download. Same contract as `downloadCsv`: `true` means initiated. */
+export function downloadBlob(blob: Blob, downloadName: string): boolean {
+  try {
     if (blob.size === 0) return false;
 
     const url = URL.createObjectURL(blob);
